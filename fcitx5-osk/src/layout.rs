@@ -3,7 +3,7 @@
 
 use getset::{CopyGetters, Getters};
 use iced::{
-    Element, Font, Length, Padding, Pixels, Size, Theme,
+    Color, Element, Font, Length, Padding, Pixels, Size, Theme,
     advanced::svg::Handle as SvgHandle,
     alignment::{Horizontal, Vertical},
     border, padding,
@@ -45,7 +45,8 @@ use crate::{
     state::{
         ActivePanel, BoolDesc, CloseOpSource, DynamicEnumDesc, EnumDesc, Field, FieldType, ImEvent,
         KeyboardEvent, LayoutEvent, MultiSelectionDesc, OwnedEnumDesc, RangeDesc, StateExtractor,
-        StepDesc, StoreEvent, TextDesc, ValueAndDescription, WindowEvent, WindowManagerEvent,
+        StepDesc, StoreEvent, TextDesc, UpdateConfigEvent, ValueAndDescription, WindowEvent,
+        WindowManagerEvent,
     },
     store::IdAndConfigPath,
     theme::ThemeStyle,

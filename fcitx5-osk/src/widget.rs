@@ -231,6 +231,7 @@ pub use button::{
     center_y_button_container, toolbar_icon_button_style, toolbar_pill_button_style,
     key::{Key, KeyEvent, PopupKey},
 };
+#[allow(unused_imports)]
 pub use icon::{IconKind, TintSvg, icon, icon_colored};
 #[allow(unused)]
 pub use debugger::LayoutDebugger;
