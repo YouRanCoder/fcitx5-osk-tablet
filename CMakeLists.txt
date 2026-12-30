@@ -14,7 +14,7 @@ set(INSTALL_DATA_DIR "${CMAKE_INSTALL_FULL_DATADIR}")
 set(DBUS_CONFIG_PARENT_DIR "/etc" CACHE PATH "The parent directory of dbus config directory")
 
 # Where to run cargo
-set(CARGO_TARGET_DIR ${CMAKE_BINARY_DIR}/cargo_target)
+set(CARGO_TARGET_DIR "${CMAKE_BINARY_DIR}/cargo_target" CACHE PATH "Cargo target directory")
 
 add_subdirectory(fcitx5-osk-kwin-launcher)
 

@@ -51,6 +51,7 @@ jobs:
       - name: Build split Arch packages inside archlinux:base-devel
         run: |
           mkdir -p "${PWD}/dist"
+          set +e
           docker run --rm \
             -v "${PWD}:/work" \
             -v "${{ runner.temp }}/cargo-cache:/cargo-cache" \
@@ -90,7 +91,16 @@ jobs:
 
               (cd /work/dist && sha256sum *.pkg.tar.zst *.tar.gz > SHA256SUMS)
               ls -lh /work/dist
-            '
+            ' 2>&1 | tee "${RUNNER_TEMP}/arch-build.log"
+          RC=${PIPESTATUS[0]}
+          set -e
+          if [[ "$RC" -ne 0 ]]; then
+            echo "::error::Arch build failed with exit code ${RC}"
+            grep -E "error(\[E[0-9]+\])?:|--> |CMake Error|cannot |mismatched|no method" "${RUNNER_TEMP}/arch-build.log" | tail -n 20 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit "$RC"
+          fi
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
