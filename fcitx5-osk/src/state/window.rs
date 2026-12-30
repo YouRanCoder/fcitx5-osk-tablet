@@ -1,7 +1,7 @@
 use std::{collections::HashSet, marker::PhantomData, rc::Rc, time::Duration};
 
 use iced::{
-    Element, Font, Point, Size, Task, Theme,
+    Color, Element, Font, Point, Shadow, Size, Task, Theme, Vector, border,
     widget::{Container, Space, Stack, container::Style as ContainerStyle},
     window::Id,
 };
@@ -12,7 +12,7 @@ use crate::{
     app::{self, MapTask, Message},
     config::{Config, IndicatorDisplay, Placement},
     layout::{self, FromKLengthSize as _, KLength, KeyAreaLayout, ToElementCommonParams},
-    state::{ImEvent, KeyboardBackend, LayoutEvent, LayoutState, UpdateConfigEvent},
+    state::{ActivePanel, ImEvent, KeyboardBackend, LayoutEvent, LayoutState, UpdateConfigEvent},
     widget::{Movable, Toggle, ToggleCondition},
     window::{SyncOutputResponse, WindowManager, WindowManagerMode, WindowSettings},
 };
@@ -406,6 +406,14 @@ where
         self.layout.is_setting_shown()
     }
 
+    pub fn active_panel(&self) -> ActivePanel {
+        self.layout.active_panel()
+    }
+
+    pub fn close_sub_panel(&mut self) {
+        self.layout.close_sub_panel();
+    }
+
     pub fn screen_size(&self) -> Size {
         self.wm.screen_size()
     }
@@ -480,27 +488,45 @@ where
         match self.window_type(id) {
             WindowType::Keyboard => {
                 let size = self.keyboard_window_size();
+                let theme_style = *params.state.theme_style();
+                let bg_color = theme_style
+                    .keyboard_background
+                    .scale_alpha(theme_style.keyboard_opacity);
+                let border_color = theme_style.border_color.scale_alpha(0.55);
+                let shadow = if theme_style.enable_shadow {
+                    Shadow {
+                        color: Color::BLACK.scale_alpha(theme_style.shadow_opacity),
+                        offset: Vector::new(0.0, 4.0),
+                        blur_radius: 12.0,
+                    }
+                } else {
+                    Shadow::default()
+                };
                 // we let keyboard in a stack even there is no overlay, so the widget tree always has the
                 // same level. Otherwise, the state will be clear if the level is changed.
                 let mut stack = Stack::new()
                     .push(
                         // Background
                         Container::new(Space::new().width(size.width).height(size.height)).style(
-                            |theme: &Theme| ContainerStyle {
-                                background: Some(params.state.adjust_primary_background(
-                                    theme.extended_palette().background.strong.color.into(),
-                                )),
+                            move |_theme: &Theme| ContainerStyle {
+                                background: Some(
+                                    params.state.adjust_primary_background(bg_color.into()),
+                                ),
+                                border: border::rounded(theme_style.window_radius)
+                                    .width(1.0)
+                                    .color(border_color),
+                                shadow,
                                 ..Default::default()
                             },
                         ),
                     )
                     .push(Container::new(self.layout.to_element(&params)).center_x(size.width));
                 // overlay should be calculated with the window size
-                if let Some(overlay) = params
-                    .state
-                    .keyboard()
-                    .popup_overlay(self.unit(), (size.width, size.height))
-                {
+                if let Some(overlay) = params.state.keyboard().popup_overlay(
+                    self.unit(),
+                    (size.width, size.height),
+                    theme_style,
+                ) {
                     stack = stack.push(overlay);
                 }
                 stack.into()
@@ -1040,6 +1066,22 @@ where
                     Message::from_nothing()
                 }
             }
+        }
+    }
+
+    pub fn update_theme_metrics(
+        &mut self,
+        keyboard_padding: Option<f32>,
+        row_spacing: Option<f32>,
+    ) -> Option<Task<WM::Message>> {
+        if self
+            .layout
+            .update_theme_metrics(keyboard_padding, row_spacing)
+        {
+            let size = self.keyboard_window_size().to_iced_size();
+            Some(self.keyboard_window_state.resize(&mut self.wm, size))
+        } else {
+            None
         }
     }
 

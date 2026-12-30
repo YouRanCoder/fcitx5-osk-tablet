@@ -7,7 +7,7 @@ use crate::{
     font,
     key_set::{Key, KeySet},
     layout::{KeyAreaLayout, KeyId},
-    theme::Theme,
+    theme::{Theme, ThemeStyle},
 };
 
 use anyhow::Result;
@@ -22,6 +22,8 @@ mod default_value;
 
 const BUILTIN_ICED_THEMES: [&str; 4] = ["Light", "Dark", "Tokyo Night Storm", "Tokyo Night Light"];
 
+pub const DEFAULT_DARK_THEME_NAME: &str = "Mocha OLED";
+
 pub(crate) trait IdAndConfigPath {
     type IdType;
 
@@ -32,9 +34,51 @@ pub(crate) trait IdAndConfigPath {
     fn set_path<T: Into<PathBuf>>(&mut self, path: T);
 }
 
+fn builtin_themes() -> HashMap<String, (IcedTheme, ThemeStyle)> {
+    let mut themes: HashMap<String, (IcedTheme, ThemeStyle)> = IcedTheme::ALL
+        .iter()
+        .filter(|t| BUILTIN_ICED_THEMES.iter().any(|bt| bt == &t.to_string()))
+        .map(|t| (t.to_string(), (t.clone(), ThemeStyle::from_iced_theme(t))))
+        .collect();
+
+    for (label, toml_src) in [
+        ("mocha-oled", default_value::BUILTIN_MOCHA_OLED_THEME_TOML),
+        ("breeze-dark", default_value::BUILTIN_BREEZE_DARK_THEME_TOML),
+        (
+            "pure-black-oled",
+            default_value::BUILTIN_PURE_BLACK_OLED_THEME_TOML,
+        ),
+    ] {
+        match init_default::<Theme>(toml_src) {
+            Ok(theme) => {
+                themes.insert(
+                    theme.name().clone(),
+                    (theme.iced_theme().clone(), theme.style()),
+                );
+            }
+            Err(e) => {
+                tracing::error!("Unable to load builtin theme[{label}]: {e:#}");
+            }
+        }
+    }
+
+    themes
+}
+
+fn sorted_theme_names(themes: &HashMap<String, (IcedTheme, ThemeStyle)>) -> Vec<String> {
+    let mut theme_names: Vec<String> = themes.keys().cloned().collect();
+    theme_names.sort_unstable();
+    if let Some(pos) = theme_names.iter().position(|n| n == DEFAULT_DARK_THEME_NAME) {
+        let default_name = theme_names.remove(pos);
+        theme_names.insert(0, default_name);
+    }
+    theme_names.insert(0, "Auto".to_string());
+    theme_names
+}
+
 pub struct Store {
     theme_names: Vec<String>,
-    themes: HashMap<String, IcedTheme>,
+    themes: HashMap<String, (IcedTheme, ThemeStyle)>,
     builtin_key_area_layouts: (Rc<KeyAreaLayout>, Rc<KeyAreaLayout>),
     default_key_area_layouts: (Rc<KeyAreaLayout>, Rc<KeyAreaLayout>),
     layout_names: Vec<String>,
@@ -48,14 +92,8 @@ pub struct Store {
 
 impl Store {
     pub fn new() -> Self {
-        let themes: HashMap<String, IcedTheme> = IcedTheme::ALL
-            .iter()
-            .filter(|t| BUILTIN_ICED_THEMES.iter().any(|bt| bt == &t.to_string()))
-            .map(|t| (t.to_string(), t.clone()))
-            .collect();
-        let mut theme_names = themes.values().map(|t| t.to_string()).collect::<Vec<_>>();
-        theme_names.sort_unstable();
-        theme_names.insert(0, "Auto".to_string());
+        let themes = builtin_themes();
+        let theme_names = sorted_theme_names(&themes);
         let builtin_landscape_key_area_layout = Rc::new(
             init_default::<KeyAreaLayout>(default_value::DEFAULT_LANDSCAPE_KEY_AREA_LAYOUT_TOML)
                 .expect("Unable to load builtin_landscape_key_area_layout"),
@@ -90,22 +128,16 @@ impl Store {
     }
 
     pub fn load(&mut self, config: &Config) -> Result<()> {
-        let mut themes: HashMap<String, IcedTheme> = IcedTheme::ALL
-            .iter()
-            .filter(|t| BUILTIN_ICED_THEMES.iter().any(|bt| bt == &t.to_string()))
-            .map(|t| (t.to_string(), t.clone()))
-            .collect();
+        let mut themes = builtin_themes();
         init_confs::<_, Theme>(&xdg_config_folders_if_empty(
             config.theme_folders(),
             "themes",
         ))?
         .into_iter()
         .for_each(|(name, theme)| {
-            themes.insert(name, theme.iced_theme().clone());
+            themes.insert(name, (theme.iced_theme().clone(), theme.style()));
         });
-        let mut theme_names = themes.values().map(|t| t.to_string()).collect::<Vec<_>>();
-        theme_names.sort_unstable();
-        theme_names.insert(0, "Auto".to_string());
+        let theme_names = sorted_theme_names(&themes);
 
         let key_area_layouts = init_confs(&xdg_config_folders_if_empty(
             config.key_area_layout_folders(),
@@ -158,8 +190,13 @@ impl Store {
         &self.theme_names
     }
 
+    #[allow(dead_code)]
     pub fn theme(&self, name: &str) -> Option<&IcedTheme> {
-        self.themes.get(name)
+        self.themes.get(name).map(|(t, _)| t)
+    }
+
+    pub fn theme_and_style(&self, name: &str) -> Option<(&IcedTheme, &ThemeStyle)> {
+        self.themes.get(name).map(|(t, s)| (t, s))
     }
 
     fn default_key_area_layout(&self, portrait: bool) -> Rc<KeyAreaLayout> {

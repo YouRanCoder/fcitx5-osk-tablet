@@ -19,7 +19,8 @@ use crate::{
     app::{self, KeyboardNotification, MapTask, Message, error_with_context},
     config::{Config, ConfigManager, IndicatorDisplay, Placement},
     layout::{KLength, ToElementCommonParams},
-    store::Store,
+    store::{DEFAULT_DARK_THEME_NAME, Store},
+    theme::ThemeStyle,
     window::{WindowManager, WindowManagerMode},
 };
 
@@ -35,7 +36,7 @@ pub use config::{
 };
 pub use im::{ImEvent, ImState};
 pub use keyboard::{KeyEvent, KeyboardBackend, KeyboardEvent, KeyboardState};
-pub use layout::{LayoutEvent, LayoutState};
+pub use layout::{ActivePanel, LayoutEvent, LayoutState};
 pub use window::{CloseOpSource, WindowEvent, WindowManagerEvent, WindowManagerState};
 
 #[derive(CopyGetters, Getters, MutGetters)]
@@ -51,6 +52,7 @@ pub struct State<WM> {
     window_manager: WindowManagerState<WM>,
     detect_theme_enabled: Arc<AtomicBool>,
     theme: Theme,
+    theme_style: ThemeStyle,
     color_theme: u32,
     session_manual_mode: Option<bool>,
     // record if the keyboard is opened by a force show
@@ -71,6 +73,14 @@ impl<WM> State<WM> {
         let portrait = false;
         // key_area_layout will be updated when cur_im is updated.
         let key_area_layout = store.key_area_layout_by_im("", portrait);
+        let initial_theme = store
+            .theme_and_style(DEFAULT_DARK_THEME_NAME)
+            .map(|(t, _)| t.clone())
+            .unwrap_or(Theme::Dark);
+        let initial_style = store
+            .theme_and_style(DEFAULT_DARK_THEME_NAME)
+            .map(|(_, s)| *s)
+            .unwrap_or_else(|| ThemeStyle::from_iced_theme(&initial_theme));
         let mut state = Self {
             keyboard: KeyboardState::new(
                 config.holding_timeout(),
@@ -88,8 +98,9 @@ impl<WM> State<WM> {
                 keyboard_backend,
             ),
             detect_theme_enabled,
-            theme: Theme::Light,
-            color_theme: 0,
+            theme: initial_theme,
+            theme_style: initial_style,
+            color_theme: 1,
             config: ConfigState::new(config_manager),
             store,
             session_manual_mode: None,
@@ -99,6 +110,10 @@ impl<WM> State<WM> {
             .detect_theme_enabled
             .store(state.is_auto_theme(), Ordering::SeqCst);
         state.sync_theme(None);
+        let _ = state.window_manager.update_theme_metrics(
+            state.theme_style.keyboard_padding,
+            state.theme_style.row_spacing,
+        );
         state
     }
 
@@ -106,38 +121,45 @@ impl<WM> State<WM> {
         self.config.config().theme().eq_ignore_ascii_case("auto")
     }
 
-    pub fn on_theme_event(&mut self, event: ThemeEvent) {
-        match event {
-            ThemeEvent::Detected(color_theme) => {
-                if self.is_auto_theme() {
-                    self.sync_theme(Some(color_theme));
-                }
-            }
-            ThemeEvent::Updated => {
-                self.sync_theme(None);
-            }
-        }
-    }
-
     fn sync_theme(&mut self, color_theme: Option<u32>) {
         let color_theme = color_theme.unwrap_or(self.color_theme);
         let config = self.config.config();
-        let mut default_theme = Theme::Light;
-        let theme = if !self.is_auto_theme() {
-            self.store.theme(config.theme())
+        let fallback_dark = || {
+            self.store
+                .theme_and_style(DEFAULT_DARK_THEME_NAME)
+                .map(|(t, s)| (t.clone(), *s))
+                .unwrap_or_else(|| {
+                    let t = Theme::Dark;
+                    let s = ThemeStyle::from_iced_theme(&t);
+                    (t, s)
+                })
+        };
+        let (theme, style) = if !self.is_auto_theme() {
+            self.store
+                .theme_and_style(config.theme())
+                .map(|(t, s)| (t.clone(), *s))
+                .unwrap_or_else(fallback_dark)
         } else {
             match color_theme {
-                1 => {
-                    default_theme = Theme::Dark;
-                    config.dark_theme().and_then(|t| self.store.theme(t))
-                }
-                _ => {
-                    default_theme = Theme::Light;
-                    config.light_theme().and_then(|t| self.store.theme(t))
-                }
+                // org.freedesktop.appearance color-scheme: 2 = prefer light, 1 = prefer dark, 0 = no preference
+                2 => config
+                    .light_theme()
+                    .and_then(|t| self.store.theme_and_style(t))
+                    .map(|(t, s)| (t.clone(), *s))
+                    .unwrap_or_else(|| {
+                        let t = Theme::Light;
+                        let s = ThemeStyle::from_iced_theme(&t);
+                        (t, s)
+                    }),
+                _ => config
+                    .dark_theme()
+                    .and_then(|t| self.store.theme_and_style(t))
+                    .map(|(t, s)| (t.clone(), *s))
+                    .unwrap_or_else(fallback_dark),
             }
         };
-        self.theme = theme.cloned().unwrap_or(default_theme);
+        self.theme = theme;
+        self.theme_style = style;
         self.color_theme = color_theme;
     }
 
@@ -180,6 +202,22 @@ where
     WM: WindowManager,
     WM::Message: From<Message> + 'static + Send + Sync,
 {
+    pub fn on_theme_event(&mut self, event: ThemeEvent) -> Task<WM::Message> {
+        match event {
+            ThemeEvent::Detected(color_theme) => {
+                if self.is_auto_theme() {
+                    self.sync_theme(Some(color_theme));
+                }
+            }
+            ThemeEvent::Updated => {
+                self.sync_theme(None);
+            }
+        }
+        self.window_manager
+            .update_theme_metrics(self.theme_style.keyboard_padding, self.theme_style.row_spacing)
+            .unwrap_or_else(Message::from_nothing)
+    }
+
     pub fn on_update_config_event(&mut self, event: UpdateConfigEvent) -> Task<WM::Message> {
         let task = self.config.on_update_event(event).map_task();
 
@@ -231,13 +269,18 @@ where
     pub fn on_im_event(&mut self, event: ImEvent) -> Task<WM::Message> {
         match event {
             ImEvent::UpdateCurrentIm(im) => self.update_cur_im(&im),
-            ImEvent::SelectCandidate(cursor) => self.keyboard.select_candidate(cursor).map_task(),
+            ImEvent::SelectCandidate(cursor) => {
+                self.window_manager.close_sub_panel();
+                self.keyboard.select_candidate(cursor).map_task()
+            }
             // make sure virtual keyboard mode of fcitx5 is activated
-            ImEvent::SelectIm(_) => self
-                .keyboard_mut()
-                .clear_fcitx5_hidden()
-                .chain(self.im.on_event(event))
-                .map_task(),
+            ImEvent::SelectIm(_) => {
+                self.window_manager.close_sub_panel();
+                self.keyboard_mut()
+                    .clear_fcitx5_hidden()
+                    .chain(self.im.on_event(event))
+                    .map_task()
+            }
             _ => self.im.on_event(event).map_task(),
         }
     }
@@ -275,8 +318,15 @@ where
                     self.sync_theme(None);
                     // Update layout by cur im after store is changed
                     let mut task = self
-                        .update_layout_by_im(None)
+                        .window_manager
+                        .update_theme_metrics(
+                            self.theme_style.keyboard_padding,
+                            self.theme_style.row_spacing,
+                        )
                         .unwrap_or_else(Message::from_nothing);
+                    if let Some(layout_task) = self.update_layout_by_im(None) {
+                        task = task.chain(layout_task);
+                    }
                     if notify {
                         task = task.chain(Task::done(
                             Message::from(KeyboardNotification::Info("Assets loaded".to_string()))
@@ -308,6 +358,10 @@ pub trait StateExtractor {
     fn im(&self) -> &ImState;
 
     fn theme(&self) -> &Theme;
+
+    fn theme_style(&self) -> &ThemeStyle;
+
+    fn active_panel(&self) -> ActivePanel;
 
     fn theme_names(&self) -> &[String];
 
@@ -383,6 +437,14 @@ where
 
     fn theme(&self) -> &Theme {
         &self.theme
+    }
+
+    fn theme_style(&self) -> &ThemeStyle {
+        &self.theme_style
+    }
+
+    fn active_panel(&self) -> ActivePanel {
+        self.window_manager.active_panel()
     }
 
     fn theme_names(&self) -> &[String] {

@@ -1,4 +1,40 @@
-# Fcitx 5 Osk
+# Fcitx 5 Osk (Tablet Fork)
+
+> **Fork Notice & Credits / 致谢与许可声明**
+>
+> 本项目是基于 [fortime/fcitx5-osk](https://github.com/fortime/fcitx5-osk) 的面向 Linux 二合一平板设备的二次开发分支。
+> 衷心感谢原作者 **fortime** 及所有上游贡献者提供了优秀的 Rust + Iced + Wayland + Fcitx5 软键盘基础架构。
+>
+> This fork preserves the original **MIT License** (`Copyright (c) 2024 fortime`) — see [LICENSE](LICENSE).
+
+## Tablet Fork Enhancements (Stage 1)
+
+* **Built-in OLED Dark Themes**: Added `Mocha OLED` (new default), `Breeze Dark`, and `Pure Black OLED`, keeping upstream `Breeze Light` intact. Theme TOML files now support an optional `[style]` section (colors, corner radii, row spacing, padding, opacity, optional shadow) while staying 100% backward-compatible with legacy themes and configs.
+* **Refactored Touch Toolbar**: Removed the two permanent top dropdowns (`keyboard-us` / theme). New 3-zone layout: Globe button (quick IM switch) + `中/英` status badge (opens IM picker), minimalist centered drag handle pill, and Settings / Hide Keyboard buttons. Theme switching is now inside Settings.
+* **Chinese Candidate Bar & Expanded Grid**: Variable-width rounded candidate pills with primary candidate highlighting, `<`/`>` paging, expandable multi-row candidate grid, and zero height jump when switching panels.
+* **Unified Inline SVG Icons & Rounded Keys**: Lightweight cached stroke SVGs (`TintSvg`) for toolbar and special keys (Backspace, Enter, Tab, Shift active/inactive, Caps Lock, Super, Arrows), category-based key styling (Enter accent, Backspace danger accent, clear modifier active state), and no per-key shadows for low N6000/iGPU overhead.
+* **Backspace Long-Press Auto-Repeat**: Hold Backspace to delete continuously (65ms interval) without firing an extra trailing delete on release.
+
+### Arch Linux Installation (GitHub Releases)
+
+Download the `.pkg.tar.zst` packages from [GitHub Releases](https://github.com/YouRanCoder/fcitx5-osk-tablet/releases), verify `SHA256SUMS`, and install:
+
+```bash
+sha256sum -c SHA256SUMS
+sudo pacman -U fcitx5-osk-tablet-*.pkg.tar.zst
+```
+
+For safe standalone side-by-side testing without touching `/usr/bin/fcitx5-osk`, use:
+
+```bash
+./scripts/test-install.sh    # builds & installs to ~/.local/bin/fcitx5-osk-dev
+./scripts/bench-perf.sh      # measures idle RSS, CPU%, and context switches
+./scripts/rollback.sh        # restores original config & restarts upstream fcitx5-osk
+```
+
+---
+
+## Upstream README — Fcitx 5 Osk
 
 ## Description
 

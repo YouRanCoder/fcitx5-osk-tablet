@@ -228,7 +228,7 @@ fn default_enable_fcitx5_virtual_keyboard_delay() -> Duration {
 }
 
 fn default_theme() -> String {
-    "Auto".to_string()
+    "Mocha OLED".to_string()
 }
 
 fn default_modifier_workaround_keycodes() -> Vec<u16> {

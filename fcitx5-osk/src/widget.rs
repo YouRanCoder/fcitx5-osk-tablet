@@ -1,5 +1,6 @@
 mod button;
 mod debugger;
+pub mod icon;
 mod movable;
 mod overlay;
 mod toggle;
@@ -223,11 +224,14 @@ mod toggler {
     }
 }
 
+#[allow(unused_imports)]
+pub use button::button_text_class;
 pub use button::{
-    DummyCb as ButtonDummyCb, ExtButton, ExtButtonCatalog, button_text_class,
-    center_y_button_container,
+    DummyCb as ButtonDummyCb, ExtButton, ExtButtonCatalog, candidate_item_button_style,
+    center_y_button_container, toolbar_icon_button_style, toolbar_pill_button_style,
     key::{Key, KeyEvent, PopupKey},
 };
+pub use icon::{IconKind, TintSvg, icon, icon_colored};
 #[allow(unused)]
 pub use debugger::LayoutDebugger;
 pub use movable::{

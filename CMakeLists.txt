@@ -51,11 +51,13 @@ configure_file(${CMAKE_SOURCE_DIR}/pkg/share/dbus-1/services/fyi.fortime.Fcitx5O
     @ONLY
 )
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/etc/xdg/fcitx5-osk/themes")
-file(CREATE_LINK
-        ${CMAKE_INSTALL_FULL_DATADIR}/fcitx5-osk/themes/breeze-light.toml
-        ${CMAKE_BINARY_DIR}/etc/xdg/fcitx5-osk/themes/breeze-light.toml
-        SYMBOLIC
-)
+foreach(_theme_file breeze-light.toml mocha-oled.toml breeze-dark.toml pure-black-oled.toml)
+    file(CREATE_LINK
+            ${CMAKE_INSTALL_FULL_DATADIR}/fcitx5-osk/themes/${_theme_file}
+            ${CMAKE_BINARY_DIR}/etc/xdg/fcitx5-osk/themes/${_theme_file}
+            SYMBOLIC
+    )
+endforeach()
 
 # Install fcitx5-osk's executables
 install(PROGRAMS
@@ -119,6 +121,9 @@ install(FILES
 )
 install(FILES
         ${CMAKE_BINARY_DIR}/etc/xdg/fcitx5-osk/themes/breeze-light.toml
+        ${CMAKE_BINARY_DIR}/etc/xdg/fcitx5-osk/themes/mocha-oled.toml
+        ${CMAKE_BINARY_DIR}/etc/xdg/fcitx5-osk/themes/breeze-dark.toml
+        ${CMAKE_BINARY_DIR}/etc/xdg/fcitx5-osk/themes/pure-black-oled.toml
         DESTINATION /etc/xdg/fcitx5-osk/themes
     COMPONENT Fcitx5Osk
 )

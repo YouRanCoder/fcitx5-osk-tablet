@@ -3,7 +3,7 @@
 
 use getset::{CopyGetters, Getters};
 use iced::{
-    Color, Element, Font, Length, Padding, Pixels, Size, Theme,
+    Element, Font, Length, Padding, Pixels, Size, Theme,
     advanced::svg::Handle as SvgHandle,
     alignment::{Horizontal, Vertical},
     border, padding,
@@ -42,18 +42,18 @@ use crate::{
     app::{KeyboardNotification, Message},
     config::{IndicatorDisplay, QuickActionBarState},
     dbus::server::ImPanelEvent,
-    font,
     state::{
-        BoolDesc, CloseOpSource, DynamicEnumDesc, EnumDesc, Field, FieldType, ImEvent,
+        ActivePanel, BoolDesc, CloseOpSource, DynamicEnumDesc, EnumDesc, Field, FieldType, ImEvent,
         KeyboardEvent, LayoutEvent, MultiSelectionDesc, OwnedEnumDesc, RangeDesc, StateExtractor,
-        StepDesc, StoreEvent, TextDesc, UpdateConfigEvent, ValueAndDescription, WindowEvent,
-        WindowManagerEvent,
+        StepDesc, StoreEvent, TextDesc, ValueAndDescription, WindowEvent, WindowManagerEvent,
     },
     store::IdAndConfigPath,
+    theme::ThemeStyle,
     widget::{
         self, AdvancedMovableList, AdvancedMovableListStyleFns, ButtonDummyCb,
-        CloneableButtonStyleFn, ExtButton, ExtButtonCatalog, ExtPickList as _, Movable,
-        MovableList, Toggle, ToggleCondition,
+        CloneableButtonStyleFn, ExtButton, ExtButtonCatalog, ExtPickList as _, IconKind, Movable,
+        MovableList, Toggle, ToggleCondition, candidate_item_button_style, icon, icon_colored,
+        toolbar_icon_button_style, toolbar_pill_button_style,
     },
     window::WindowManagerMode,
 };
@@ -338,17 +338,49 @@ impl KeyAreaLayout {
         height_u
     }
 
+    #[allow(dead_code)]
     pub fn size(&self, unit: KLength) -> (KLength, KLength) {
-        (self.width_u() * unit, self.height_u() * unit)
+        self.size_with_row_spacing(unit, None)
     }
 
+    pub fn size_with_row_spacing(
+        &self,
+        unit: KLength,
+        row_spacing: Option<f32>,
+    ) -> (KLength, KLength) {
+        let width = self.width_u() * unit;
+        if self.elements.is_empty() {
+            return (width, KLength::default());
+        }
+        let row_gap = row_spacing.unwrap_or((self.spacing_u * unit).val());
+        let rows_height = self
+            .elements
+            .iter()
+            .map(KeyRow::height_u)
+            .sum::<u32>()
+            * unit;
+        let total_gaps = row_gap * (self.elements.len() as f32 - 1.0);
+        (width, rows_height + KLength::from(total_gaps))
+    }
+
+    #[allow(dead_code)]
     pub fn to_element<'b>(
         &self,
         unit: KLength,
         state: &'b dyn StateExtractor,
     ) -> impl Into<Element<'b, Message>> {
+        self.to_element_with_row_spacing(unit, None, state)
+    }
+
+    pub fn to_element_with_row_spacing<'b>(
+        &self,
+        unit: KLength,
+        row_spacing: Option<f32>,
+        state: &'b dyn StateExtractor,
+    ) -> impl Into<Element<'b, Message>> {
+        let spacing = row_spacing.unwrap_or((self.spacing_u * unit).val());
         let mut col = Column::new()
-            .spacing(self.spacing_u * unit)
+            .spacing(spacing)
             .align_x(Horizontal::Center);
 
         for key_row in &self.elements {
@@ -628,22 +660,17 @@ impl ToolbarLayout {
         let state = params.state;
         let height = self.height_u * unit;
         let font_size = font_size_u * unit;
-        let mut column = Column::new();
+        let mut column = Column::new().spacing(unit * 0.5);
         let base = if params.state.im().candidate_area_state().has_candidate() {
             self.candidate_element(params, unit, candidate_font, font_size)
         } else {
             self.toolbar_element(params, unit, font_size)
         };
-        column = column.push(
-            Container::new(base)
-                .height(height)
-                // Add the padding of the keyboard
-                .padding(padding::horizontal(unit)),
-        );
+        column = column.push(Container::new(base).height(height).width(Length::Fill));
         if self.quick_action_bar_shown {
             column = column.push(
                 Container::new(self.quick_action_bar_element(params, unit, font_size))
-                    .center_y(height + 2 * unit)
+                    .center_y(height + unit * 1.5)
                     .style(container_transparent_style(state)),
             );
         }
@@ -657,55 +684,61 @@ impl ToolbarLayout {
         font: Font,
         font_size: KLength,
     ) -> Element<'b, Message> {
+        let theme_style = *params.state.theme_style();
         let state = params.state.im().candidate_area_state();
-        let spacing = 2 * unit;
+        let active_panel = params.state.active_panel();
+        let spacing = 8.0_f32;
+        let icon_size = (font_size.val() * 0.92).clamp(15.0, 22.0);
+        let nav_btn_w = (self.height_u as f32 * unit.val() * 0.85).clamp(36.0, 48.0);
 
-        let mut available_candidate_width = params.state.available_candidate_width();
-        // minus the size of < and > and their spacing
-        available_candidate_width -= 2 * font_size;
+        // Reserve space for < (left), > and Expand/Collapse (right) + gaps
+        let reserved = nav_btn_w * 3.0 + spacing * 4.0;
+        let available_candidate_width = (params.state.available_candidate_width().val() - reserved).max(60.0);
         let candidate_list = state.candidate_list();
-        let mut candidate_row = Row::new().spacing(spacing).align_y(Vertical::Center);
-        let char_width = font_size;
-        let (consumed, max_width) = if state.is_paged() {
-            (
-                candidate_list.len(),
-                candidate_list
-                    .iter()
-                    .map(|c| c.iter().map(|t| t.0.chars().count()).sum())
-                    .max()
-                    .unwrap_or(0) as u32
-                    * char_width,
-            )
+
+        let (consumed, use_scroll) = if state.is_paged() {
+            (candidate_list.len().max(1), true)
         } else {
-            let mut consumed = 0;
-            let mut max_width = 0;
+            let mut consumed = 0usize;
+            let mut used_width = 0.0_f32;
             for candidate in candidate_list {
-                // TODO Simply assume one char consumes 1 * font_size. Calculate the width in the
-                // future.
-                let width = candidate.iter().map(|t| t.0.chars().count()).sum::<usize>() as u32;
-                if max_width.max(width) * (consumed + 1) * char_width + consumed * spacing
-                    > available_candidate_width
-                {
+                let est_w = estimate_candidate_width(candidate, font_size.val());
+                let next_w = if consumed == 0 {
+                    est_w
+                } else {
+                    used_width + spacing + est_w
+                };
+                if consumed > 0 && next_w > available_candidate_width {
                     break;
                 }
-                max_width = max_width.max(width);
+                used_width = next_w;
                 consumed += 1;
             }
-            (consumed as usize, max_width * char_width)
+            let consumed = consumed.max(1).min(candidate_list.len());
+            (consumed, consumed == 1 && candidate_list.len() > 1)
         };
-        let (consumed, max_width) = if consumed <= 1 {
-            // as least 1
-            (1, Length::Fill)
+
+        let global_cursor = state.global_cursor_index().max(0) as usize;
+        let cursor_in_slice = global_cursor >= state.cursor()
+            && global_cursor < state.cursor() + consumed;
+        let highlight_idx = if cursor_in_slice {
+            global_cursor
         } else {
-            (consumed, Length::Fixed(max_width.val()))
+            state.cursor()
         };
+
+        let mut candidate_row = Row::new()
+            .spacing(spacing)
+            .align_y(Vertical::Center)
+            .height(Length::Fill);
 
         let mut index = state.cursor();
         #[allow(clippy::explicit_counter_loop)]
-        for candidate in &candidate_list[..consumed] {
+        for candidate in &candidate_list[..consumed.min(candidate_list.len())] {
+            let is_primary = index == highlight_idx;
             candidate_row = candidate_row.push(
-                candidate_btn(candidate, font, font_size, max_width)
-                    .on_press(ImEvent::SelectCandidate(index).into()),
+                candidate_pill_btn(candidate, font, font_size, is_primary, theme_style)
+                    .on_release_with(Some(move || ImEvent::SelectCandidate(index).into())),
             );
             index += 1;
         }
@@ -722,10 +755,11 @@ impl ToolbarLayout {
             } else {
                 None
             };
-        let candidate_element: Element<_> = if state.is_paged() || consumed == 1 {
+
+        let candidate_element: Element<_> = if use_scroll {
             Scrollable::with_direction(
                 candidate_row,
-                Direction::Horizontal(Scrollbar::new().width(unit).scroller_width(unit).spacing(2)),
+                Direction::Horizontal(Scrollbar::new().width(3).scroller_width(3).spacing(1)),
             )
             .style(widget::scrollable_style)
             .into()
@@ -733,28 +767,48 @@ impl ToolbarLayout {
             candidate_row.into()
         };
 
-        let mut row = Row::new().height(Length::Fill).align_y(Vertical::Center);
-        row = row.push(nerd_btn_container(
-            nerd_btn('󰒮', font_size, unit)
-                .on_release_with(prev_message.map(|message| move || message.clone())),
-            font_size,
-            unit,
-        ));
+        let expand_icon = if active_panel == ActivePanel::CandidateExpanded {
+            IconKind::ChevronUp
+        } else {
+            IconKind::ChevronDown
+        };
+
+        let mut row = Row::new()
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .spacing(spacing * 0.6)
+            .align_y(Vertical::Center);
+
         row = row.push(
-            // make it scrollable if there are too many items
-            Container::new(candidate_element).center(Length::Fill),
+            svg_toolbar_btn(IconKind::ChevronLeft, icon_size, nav_btn_w, theme_style, false)
+                .on_release_with(prev_message.map(|message| move || message.clone())),
         );
-        row = row.push(nerd_btn_container(
-            nerd_btn('󰒭', font_size, unit)
+        row = row.push(
+            Container::new(candidate_element)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Horizontal::Left)
+                .align_y(Vertical::Center),
+        );
+        row = row.push(
+            svg_toolbar_btn(IconKind::ChevronRight, icon_size, nav_btn_w, theme_style, false)
                 .on_release_with(next_message.map(|message| move || message.clone())),
-            font_size,
-            unit,
-        ));
+        );
+        row = row.push(
+            svg_toolbar_btn(
+                expand_icon,
+                icon_size,
+                nav_btn_w,
+                theme_style,
+                active_panel == ActivePanel::CandidateExpanded,
+            )
+            .on_release_with(Some(|| LayoutEvent::ToggleCandidateExpanded.into())),
+        );
 
         Container::new(row)
             .width(Length::Fill)
             .height(Length::Fill)
-            .align_x(Horizontal::Center)
+            .align_y(Vertical::Center)
             .into()
     }
 
@@ -765,10 +819,109 @@ impl ToolbarLayout {
         font_size: KLength,
     ) -> Element<'b, Message> {
         let state = params.state;
-        let mut row = Row::new()
+        let theme_style = *state.theme_style();
+        let active_panel = state.active_panel();
+        let icon_size = (font_size.val() * 0.92).clamp(15.0, 22.0);
+        let btn_w = (self.height_u as f32 * unit.val() * 0.92).clamp(38.0, 50.0);
+        let gap = (unit.val() * 0.8).clamp(5.0, 10.0);
+
+        // Left zone: Globe (quick cycle IM) + CN/EN badge pill (open IM picker)
+        let next_im = state.im().next_im_name();
+        let globe_btn = svg_toolbar_btn(IconKind::Globe, icon_size, btn_w, theme_style, false)
+            .on_release_with(Some(move || match next_im.clone() {
+                Some(im) => ImEvent::SelectIm(im).into(),
+                None => LayoutEvent::ToggleImPicker.into(),
+            }));
+
+        let (im_badge, is_accent_im) = state.im().cur_im_badge();
+        let im_menu_open = active_panel == ActivePanel::ImPicker;
+        let im_badge_btn = ExtButton::new(
+            Container::new(
+                Text::new(im_badge)
+                    .size((font_size.val() * 0.82).clamp(13.0, 18.0))
+                    .shaping(Shaping::Advanced),
+            )
+            .center_y(Length::Fill)
+            .center_x(Length::Shrink),
+        )
+        .height(Length::Fill)
+        .padding(padding::horizontal(12.0))
+        .style(toolbar_pill_button_style(
+            theme_style,
+            im_menu_open || is_accent_im,
+        ))
+        .on_release_with(Some(|| LayoutEvent::ToggleImPicker.into()));
+
+        let left_zone = Row::new()
+            .spacing(gap)
             .height(Length::Fill)
             .align_y(Vertical::Center)
-            .spacing(unit * 2);
+            .push(globe_btn)
+            .push(im_badge_btn);
+
+        // Center zone: minimalist drag handle pill (long-press to unlock & drag float keyboard)
+        let window_id = params.window_id;
+        let movable = state.movable(window_id);
+        let handle_color = if movable {
+            theme_style.accent
+        } else {
+            theme_style.drag_handle_color
+        };
+        let drag_pill = Container::new(Space::new().width(52.0).height(4.5)).style(move |_theme| {
+            ContainerStyle {
+                background: Some(handle_color.into()),
+                border: border::rounded(3.0),
+                ..Default::default()
+            }
+        });
+        let center_zone = Toggle::new(
+            Movable::new(
+                Container::new(drag_pill)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+                move |delta| {
+                    state
+                        .new_position_message(window_id, delta)
+                        .unwrap_or(Message::Nothing)
+                },
+                movable,
+            )
+            .on_move_end(WindowEvent::SetMovable(window_id, false).into()),
+            ToggleCondition::LongPress(Duration::from_millis(350)),
+        )
+        .on_toggle(WindowEvent::SetMovable(window_id, !movable).into());
+
+        // Right zone: optional Quick Action toggle, Settings, Hide Keyboard
+        let mut right_zone = Row::new()
+            .spacing(gap * 0.75)
+            .height(Length::Fill)
+            .align_y(Vertical::Center);
+
+        if self.quick_action_bar_state == QuickActionBarState::Toggle {
+            right_zone = right_zone.push(
+                svg_toolbar_btn(
+                    IconKind::QuickAction,
+                    icon_size,
+                    btn_w,
+                    theme_style,
+                    self.quick_action_bar_shown,
+                )
+                .on_release_with(Some(|| LayoutEvent::ToggleQuickActionBar.into())),
+            );
+        }
+
+        right_zone = right_zone.push(
+            svg_toolbar_btn(
+                IconKind::Settings,
+                icon_size,
+                btn_w,
+                theme_style,
+                active_panel == ActivePanel::Settings,
+            )
+            .on_release_with(Some(|| LayoutEvent::ToggleSetting.into())),
+        );
 
         let indicator_message: Option<Message> = match state.indicator_display() {
             IndicatorDisplay::Auto => Some(WindowManagerEvent::OpenIndicator.into()),
@@ -784,97 +937,20 @@ impl ToolbarLayout {
             }
         };
         if let Some(message) = indicator_message {
-            row = row.push(nerd_btn_container(
-                nerd_btn('󰁄', font_size, unit).on_release_with(Some(move || message.clone())),
-                font_size,
-                unit,
-            ));
-        }
-
-        // padding
-        let window_id = params.window_id;
-        let movable = state.movable(window_id);
-        row = row.push(
-            Toggle::new(
-                Movable::new(
-                    Column::new()
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .push(Text::new(" ")),
-                    move |delta| {
-                        state
-                            .new_position_message(window_id, delta)
-                            .unwrap_or(Message::Nothing)
-                    },
-                    movable,
-                )
-                .on_move_end(WindowEvent::SetMovable(window_id, false).into()),
-                ToggleCondition::LongPress(Duration::from_millis(1000)),
-            )
-            .on_toggle(WindowEvent::SetMovable(window_id, !movable).into()),
-        );
-
-        row = row.push(
-            Row::new()
-                .align_y(Vertical::Center)
-                .spacing(unit)
-                .push(nerd_icon('󰏪', font_size))
-                .push(
-                    PickList::new(state.im().im_names(), state.im().im_name(), |im| {
-                        ImEvent::SelectIm(im).into()
-                    })
-                    .style(pick_list_transparent_style(state))
-                    .all_size(font_size),
-                ),
-        );
-        row = row.push(
-            Row::new()
-                .align_y(Vertical::Center)
-                .spacing(unit)
-                .push(nerd_icon('󰏘', font_size))
-                .push(
-                    PickList::new(
-                        state.store().theme_names(),
-                        Some(state.config().theme()),
-                        |theme| UpdateConfigEvent::Theme(theme).into(),
-                    )
-                    .style(pick_list_transparent_style(state))
-                    .all_size(font_size),
-                ),
-        );
-
-        let mut tray = Row::new();
-        if self.quick_action_bar_state == QuickActionBarState::Toggle {
-            let shown = self.quick_action_bar_shown;
-            tray = tray.push(
-                nerd_btn_container(
-                    nerd_btn('', font_size, unit)
-                        .on_release_with(Some(|| LayoutEvent::ToggleQuickActionBar.into())),
-                    font_size,
-                    unit,
-                )
-                .style(move |theme: &Theme| {
-                    let mut style = ContainerStyle::default();
-                    if shown {
-                        style.background = Some(state.adjust_secondary_background(
-                            theme.extended_palette().background.weak.color.into(),
-                        ));
-                    }
-                    style
-                }),
+            right_zone = right_zone.push(
+                svg_toolbar_btn(IconKind::HideKeyboard, icon_size, btn_w, theme_style, false)
+                    .on_release_with(Some(move || message.clone())),
             );
         }
-        tray = tray.push(nerd_btn_container(
-            nerd_btn('󰘮', font_size, unit)
-                .on_release_with(Some(|| LayoutEvent::ToggleSetting.into())),
-            font_size,
-            unit,
-        ));
-        row = row.push(tray);
-        Container::new(row)
+
+        Row::new()
             .width(Length::Fill)
             .height(Length::Fill)
-            .align_x(Horizontal::Right)
+            .align_y(Vertical::Center)
+            .spacing(gap)
+            .push(left_zone)
+            .push(center_zone)
+            .push(right_zone)
             .into()
     }
 
@@ -1043,6 +1119,273 @@ impl ToolbarLayout {
                 KeyboardEvent::ClickCustomAction(cloned_name.clone()).into()
             }))
             .into()
+    }
+}
+
+pub struct ImPickerLayout;
+
+impl ImPickerLayout {
+    pub fn to_element<'a, 'b>(
+        &'a self,
+        params: &'a ToElementCommonParams<'b>,
+        unit: KLength,
+        font_size_u: u32,
+    ) -> Element<'b, Message> {
+        let state = params.state;
+        let theme_style = *state.theme_style();
+        let text_size = (font_size_u as f32 * unit.val()).clamp(14.0, 20.0);
+        let current = state.im().im_name().map(String::as_str);
+
+        let header = Row::new()
+            .width(Length::Fill)
+            .align_y(Vertical::Center)
+            .spacing(8.0)
+            .push(icon_colored(IconKind::Globe, text_size, theme_style.accent))
+            .push(
+                Text::new("输入法 / Input Method")
+                    .size(text_size)
+                    .color(theme_style.text)
+                    .shaping(Shaping::Advanced),
+            )
+            .push(Space::new().width(Length::Fill))
+            .push(
+                ExtButton::new(
+                    Container::new(
+                        Text::new("返回")
+                            .size(text_size * 0.85)
+                            .shaping(Shaping::Advanced),
+                    )
+                    .padding(padding::horizontal(12.0))
+                    .center_y(Length::Fill),
+                )
+                .height(36.0)
+                .style(toolbar_pill_button_style(theme_style, false))
+                .on_release_with(Some(|| LayoutEvent::CloseSubPanel.into())),
+            );
+
+        let mut list = Column::new().spacing(8.0).width(Length::Fill);
+        let infos = state.im().im_infos();
+        if infos.is_empty() {
+            list = list.push(
+                Container::new(
+                    Text::new("未检测到可用输入法")
+                        .size(text_size * 0.9)
+                        .color(theme_style.secondary_text)
+                        .shaping(Shaping::Advanced),
+                )
+                .padding(16.0)
+                .center_x(Length::Fill),
+            );
+        } else {
+            for im in infos {
+                let is_current = current == Some(im.unique_name().as_str());
+                let unique_name = im.unique_name().clone();
+                let display_name = if !im.native_name().trim().is_empty() {
+                    im.native_name().as_str()
+                } else if !im.name().trim().is_empty() {
+                    im.name().as_str()
+                } else {
+                    im.unique_name().as_str()
+                };
+
+                let mut item_row = Row::new()
+                    .width(Length::Fill)
+                    .align_y(Vertical::Center)
+                    .spacing(12.0)
+                    .push(
+                        Column::new()
+                            .spacing(2.0)
+                            .width(Length::Fill)
+                            .push(
+                                Text::new(display_name.to_string())
+                                    .size(text_size)
+                                    .shaping(Shaping::Advanced),
+                            )
+                            .push(
+                                Text::new(im.unique_name().clone())
+                                    .size((text_size * 0.72).max(11.0))
+                                    .color(if is_current {
+                                        theme_style.accent.scale_alpha(0.85)
+                                    } else {
+                                        theme_style.secondary_text
+                                    })
+                                    .shaping(Shaping::Advanced),
+                            ),
+                    );
+                if is_current {
+                    item_row = item_row.push(icon_colored(
+                        IconKind::Check,
+                        text_size,
+                        theme_style.accent,
+                    ));
+                }
+
+                let btn = ExtButton::new(
+                    Container::new(item_row)
+                        .width(Length::Fill)
+                        .padding(Padding::from([10.0, 14.0]))
+                        .center_y(Length::Fill),
+                )
+                .width(Length::Fill)
+                .height(48.0)
+                .style(toolbar_pill_button_style(theme_style, is_current))
+                .on_release_with(Some(move || ImEvent::SelectIm(unique_name.clone()).into()));
+
+                list = list.push(btn);
+            }
+        }
+
+        Column::new()
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .spacing(10.0)
+            .push(header)
+            .push(
+                Scrollable::with_direction(
+                    Container::new(list)
+                        .width(Length::Fill)
+                        .padding(padding::right(6.0)),
+                    Direction::Vertical(Scrollbar::new().width(4).scroller_width(4).spacing(2)),
+                )
+                .style(widget::scrollable_style)
+                .height(Length::Fill),
+            )
+            .into()
+    }
+}
+
+pub struct ExpandedCandidateLayout;
+
+impl ExpandedCandidateLayout {
+    pub fn to_element<'a, 'b>(
+        &'a self,
+        params: &'a ToElementCommonParams<'b>,
+        unit: KLength,
+        font: Font,
+        font_size_u: u32,
+    ) -> Element<'b, Message> {
+        let state = params.state;
+        let theme_style = *state.theme_style();
+        let cand_state = state.im().candidate_area_state();
+        let candidate_list = cand_state.candidate_list();
+        let text_size = (font_size_u as f32 * unit.val()).clamp(15.0, 22.0);
+        let cols = if state.available_candidate_width().val() < 600.0 {
+            4
+        } else {
+            5
+        };
+
+        let mut grid = Column::new().spacing(8.0).width(Length::Fill);
+        let global_cursor = cand_state.global_cursor_index().max(0) as usize;
+        let base_cursor = cand_state.cursor();
+
+        for (row_idx, chunk) in candidate_list.chunks(cols).enumerate() {
+            let mut row = Row::new().spacing(8.0).width(Length::Fill);
+            for (col_idx, candidate) in chunk.iter().enumerate() {
+                let index = base_cursor + row_idx * cols + col_idx;
+                let is_primary =
+                    index == global_cursor || (global_cursor < base_cursor && index == base_cursor);
+                let mut texts = Row::new().align_y(Vertical::Center);
+                for chars in candidate {
+                    texts = texts.push(
+                        Text::new(&chars.0)
+                            .font(chars.1.unwrap_or(font))
+                            .shaping(Shaping::Advanced)
+                            .size(text_size),
+                    );
+                }
+                row = row.push(
+                    ExtButton::new(
+                        Container::new(texts)
+                            .center_x(Length::Fill)
+                            .center_y(Length::Fill)
+                            .padding(padding::horizontal(8.0)),
+                    )
+                    .width(Length::Fill)
+                    .height(44.0)
+                    .style(candidate_item_button_style(theme_style, is_primary))
+                    .on_release_with(Some(move || ImEvent::SelectCandidate(index).into())),
+                );
+            }
+            // Pad incomplete final row so grid columns stay balanced
+            for _ in chunk.len()..cols {
+                row = row.push(Space::new().width(Length::Fill));
+            }
+            grid = grid.push(row);
+        }
+
+        let mut root = Column::new()
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .spacing(8.0)
+            .push(
+                Scrollable::with_direction(
+                    Container::new(grid)
+                        .width(Length::Fill)
+                        .padding(padding::right(6.0)),
+                    Direction::Vertical(Scrollbar::new().width(4).scroller_width(4).spacing(2)),
+                )
+                .style(widget::scrollable_style)
+                .height(Length::Fill),
+            );
+
+        if cand_state.has_prev_in_fcitx5() || cand_state.has_next_in_fcitx5() {
+            let prev_msg = cand_state
+                .has_prev_in_fcitx5()
+                .then(|| ImEvent::PrevCandidates.into());
+            let next_msg = cand_state
+                .has_next_in_fcitx5()
+                .then(|| ImEvent::NextCandidates(base_cursor + candidate_list.len()).into());
+            let pager = Row::new()
+                .spacing(10.0)
+                .width(Length::Fill)
+                .align_y(Vertical::Center)
+                .push(
+                    ExtButton::new(
+                        Container::new(
+                            Text::new("上一页")
+                                .size(text_size * 0.85)
+                                .shaping(Shaping::Advanced),
+                        )
+                        .center(Length::Fill),
+                    )
+                    .width(Length::Fill)
+                    .height(38.0)
+                    .style(toolbar_pill_button_style(theme_style, false))
+                    .on_release_with(prev_msg.map(|m: Message| move || m.clone())),
+                )
+                .push(
+                    ExtButton::new(
+                        Container::new(
+                            Text::new("下一页")
+                                .size(text_size * 0.85)
+                                .shaping(Shaping::Advanced),
+                        )
+                        .center(Length::Fill),
+                    )
+                    .width(Length::Fill)
+                    .height(38.0)
+                    .style(toolbar_pill_button_style(theme_style, false))
+                    .on_release_with(next_msg.map(|m: Message| move || m.clone())),
+                )
+                .push(
+                    ExtButton::new(
+                        Container::new(
+                            Text::new("收起")
+                                .size(text_size * 0.85)
+                                .shaping(Shaping::Advanced),
+                        )
+                        .center(Length::Fill),
+                    )
+                    .width(88.0)
+                    .height(38.0)
+                    .style(toolbar_pill_button_style(theme_style, true))
+                    .on_release_with(Some(|| LayoutEvent::CloseSubPanel.into())),
+                );
+            root = root.push(pager);
+        }
+
+        root.into()
     }
 }
 
@@ -1483,49 +1826,46 @@ where
     }
 }
 
-fn nerd_icon<'a, Message: 'a>(icon: char, size: KLength) -> Element<'a, Message> {
-    Text::new(icon)
-        .size(size)
-        .center()
-        .font(font::load("fcitx5 osk nerd"))
-        .shaping(Shaping::Advanced)
-        .into()
-}
-
-fn nerd_btn<'a, Message: 'a>(
-    icon: char,
-    font_size: KLength,
-    unit: KLength,
+fn svg_toolbar_btn<'a, Message: 'a>(
+    kind: IconKind,
+    icon_size: f32,
+    width: f32,
+    theme_style: ThemeStyle,
+    active: bool,
 ) -> ExtButton<'a, Message, ButtonDummyCb<Message>, ButtonDummyCb<Message>> {
-    ExtButton::new(nerd_icon(icon, font_size))
-        .width(font_size + unit)
-        .height(font_size + unit)
-        .style(widget::button_text_class)
-        .padding(0)
+    ExtButton::new(
+        Container::new(icon(kind, icon_size))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .width(width)
+    .height(Length::Fill)
+    .style(toolbar_icon_button_style(theme_style, active))
+    .padding(0)
 }
 
-fn nerd_btn_container<'a, Message, PressCb, ReleaseCb>(
-    btn: ExtButton<'a, Message, PressCb, ReleaseCb>,
-    font_size: KLength,
-    unit: KLength,
-) -> Container<'a, Message>
-where
-    Message: 'a + Clone,
-    PressCb: 'static + Fn() -> Message,
-    ReleaseCb: 'static + Fn() -> Message,
-{
-    Container::new(btn)
-        .center_x(font_size + 2 * unit)
-        .center_y(Length::Fill)
+fn estimate_candidate_width(candidate: &[(String, Option<Font>)], font_size: f32) -> f32 {
+    let mut text_width = 0.0_f32;
+    for (part, _) in candidate {
+        for ch in part.chars() {
+            if ch.is_ascii() {
+                text_width += font_size * 0.65;
+            } else {
+                text_width += font_size * 1.1;
+            }
+        }
+    }
+    (text_width + 28.0).max(44.0)
 }
 
-fn candidate_btn(
-    candidate: &Vec<(String, Option<Font>)>,
+fn candidate_pill_btn<'a>(
+    candidate: &'a Vec<(String, Option<Font>)>,
     font: Font,
     font_size: KLength,
-    width: Length,
-) -> Button<'_, Message> {
-    let mut texts = Row::new();
+    is_primary: bool,
+    theme_style: ThemeStyle,
+) -> ExtButton<'a, Message, ButtonDummyCb<Message>, ButtonDummyCb<Message>> {
+    let mut texts = Row::new().align_y(Vertical::Center);
     for chars in candidate {
         texts = texts.push(
             Text::new(&chars.0)
@@ -1536,10 +1876,15 @@ fn candidate_btn(
                 .align_y(Vertical::Center),
         );
     }
-    Button::new(Container::new(texts).center(Length::Fill))
-        .width(width)
-        .style(|_, _| ButtonStyle::default().with_background(Color::TRANSPARENT))
-        .padding(0)
+    ExtButton::new(
+        Container::new(texts)
+            .center_y(Length::Fill)
+            .padding(padding::horizontal(14.0)),
+    )
+    .width(Length::Shrink)
+    .height(Length::Fill)
+    .style(candidate_item_button_style(theme_style, is_primary))
+    .padding(0)
 }
 
 pub fn indicator_btn<'a, Message>(width: KLength) -> Button<'a, Message>

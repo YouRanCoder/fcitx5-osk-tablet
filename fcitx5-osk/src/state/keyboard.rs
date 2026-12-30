@@ -14,11 +14,14 @@ use std::{
 use anyhow::Result;
 use getset::Getters;
 use iced::{
-    Element, Font, Padding, Task, Theme,
+    Background, Element, Font, Padding, Shadow, Task, Theme, Vector,
     alignment::{Horizontal, Vertical},
+    border,
     futures::{channel::mpsc::UnboundedSender, lock::Mutex as IcedFuturesMutex},
     widget::{
-        Column, Container, Row, Text, button::Catalog as _, container::Style as ContainerStyle,
+        Column, Container, Row, Text,
+        button::{Status as ButtonStatus, Style as ButtonStyle},
+        container::Style as ContainerStyle,
         text::Shaping,
     },
 };
@@ -43,7 +46,8 @@ use crate::{
     layout::{KLength, KeyAreaLayout},
     state::{ImEvent, StateExtractor},
     store::Store,
-    widget::{ExtButtonCatalog, Key as KeyWidget, KeyEvent as KeyWidgetEvent, PopupKey},
+    theme::ThemeStyle,
+    widget::{IconKind, Key as KeyWidget, KeyEvent as KeyWidgetEvent, PopupKey, icon},
 };
 
 const TEXT_PADDING_LENGTH: u32 = 3;
@@ -51,7 +55,78 @@ const TEXT_PADDING_LENGTH: u32 = 3;
 /// #define KEY_LEFTSHIFT       42, val + 8
 const KEYCODE_LEFT_SHIFT: i16 = 50;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyVisualKind {
+    Normal,
+    Space,
+    Function,
+    Modifier(ModifierState),
+    Enter,
+    Backspace,
+}
+
+fn classify_key(key_value: &KeyValue) -> KeyVisualKind {
+    let ks = key_value.keysym();
+    let raw = ks.raw();
+    match ks {
+        Keysym::Return | Keysym::KP_Enter => KeyVisualKind::Enter,
+        Keysym::BackSpace => KeyVisualKind::Backspace,
+        Keysym::space => KeyVisualKind::Space,
+        Keysym::Shift_L | Keysym::Shift_R => KeyVisualKind::Modifier(ModifierState::Shift),
+        Keysym::Caps_Lock => KeyVisualKind::Modifier(ModifierState::CapsLock),
+        Keysym::Control_L | Keysym::Control_R => KeyVisualKind::Modifier(ModifierState::Ctrl),
+        Keysym::Alt_L | Keysym::Alt_R => KeyVisualKind::Modifier(ModifierState::Alt),
+        Keysym::Num_Lock => KeyVisualKind::Modifier(ModifierState::NumLock),
+        Keysym::Super_L | Keysym::Super_R => KeyVisualKind::Modifier(ModifierState::Super),
+        Keysym::Tab
+        | Keysym::Escape
+        | Keysym::Print
+        | Keysym::Delete
+        | Keysym::Home
+        | Keysym::End
+        | Keysym::Page_Up
+        | Keysym::Page_Down
+        | Keysym::Left
+        | Keysym::Up
+        | Keysym::Down
+        | Keysym::Right => KeyVisualKind::Function,
+        _ if (0x08fb..=0x08fe).contains(&raw)
+            || (raw >= Keysym::F1.raw() && raw <= Keysym::F12.raw()) =>
+        {
+            KeyVisualKind::Function
+        }
+        _ => KeyVisualKind::Normal,
+    }
+}
+
+fn key_icon_kind(key_value: &KeyValue, modifier_active: bool) -> Option<IconKind> {
+    let ks = key_value.keysym();
+    match ks {
+        Keysym::BackSpace => Some(IconKind::Backspace),
+        Keysym::Return | Keysym::KP_Enter => Some(IconKind::Enter),
+        Keysym::Tab => Some(IconKind::Tab),
+        Keysym::Shift_L | Keysym::Shift_R => Some(if modifier_active {
+            IconKind::ShiftActive
+        } else {
+            IconKind::Shift
+        }),
+        Keysym::Caps_Lock => Some(IconKind::CapsLock),
+        Keysym::Super_L | Keysym::Super_R => Some(IconKind::Super),
+        Keysym::Left => Some(IconKind::ArrowLeft),
+        Keysym::Up => Some(IconKind::ArrowUp),
+        Keysym::Down => Some(IconKind::ArrowDown),
+        Keysym::Right => Some(IconKind::ArrowRight),
+        _ => match ks.raw() {
+            0x08fb => Some(IconKind::ArrowLeft),
+            0x08fc => Some(IconKind::ArrowUp),
+            0x08fe => Some(IconKind::ArrowDown),
+            0x08fd => Some(IconKind::ArrowRight),
+            _ => None,
+        },
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum ModifierState {
     NoState = 0x0,
@@ -74,6 +149,7 @@ impl ModifierState {
 struct KeyState {
     pressed_time: u128,
     selected_key_value: KeyValue,
+    repeated: bool,
 }
 
 struct HoldingKeyState {
@@ -285,6 +361,9 @@ impl KeyboardState {
             KeyEventInner::Held(pressed_time) => {
                 self.set_held(common, pressed_time);
             }
+            KeyEventInner::AutoRepeat(pressed_time) => {
+                return self.auto_repeat_key(common, pressed_time);
+            }
             KeyEventInner::Released(key_widget_event) => {
                 return self.release_key(common, key_widget_event);
             }
@@ -303,9 +382,11 @@ impl KeyboardState {
         holding_key_state: &'a HoldingKeyState,
         key_value: &'a KeyValue,
         unit: KLength,
+        theme_style: ThemeStyle,
     ) -> PopupKey<'a, Message> {
         let common =
             KeyEventCommon::new(self.id, holding_key_state.name.clone(), key_value.clone());
+        let radius = theme_style.key_radius.min(10.0);
         PopupKey::new(
             Text::new(key_value.symbol())
                 .shaping(Shaping::Advanced)
@@ -317,6 +398,25 @@ impl KeyboardState {
         )
         .width(self.popup_key_width_u * unit)
         .height(self.popup_key_height_u * unit)
+        .style(move |_theme, status| {
+            let (bg, fg) = match status {
+                ButtonStatus::Pressed => (
+                    Some(Background::Color(theme_style.key_pressed)),
+                    theme_style.key_pressed_text,
+                ),
+                ButtonStatus::Hovered => (
+                    Some(Background::Color(theme_style.key_hover)),
+                    theme_style.text,
+                ),
+                _ => (None, theme_style.text),
+            };
+            ButtonStyle {
+                background: bg,
+                text_color: fg,
+                border: border::rounded(radius),
+                ..Default::default()
+            }
+        })
         .on_enter(KeyEvent::new(common.clone(), KeyEventInner::SelectSecondary).into())
         .on_exit(KeyEvent::new(common, KeyEventInner::UnselectSecondary).into())
     }
@@ -381,11 +481,15 @@ impl KeyboardState {
         unit: KLength,
         size: (KLength, KLength),
     ) -> Element<'a, Message> {
+        let theme_style = *state.theme_style();
         let (width, height) = size;
         let (inner_width, inner_height) = (
             width - TEXT_PADDING_LENGTH * 2,
             height - TEXT_PADDING_LENGTH * 2,
         );
+
+        let mut visual_kind = KeyVisualKind::Normal;
+        let mut modifier_active = false;
 
         let (content, press_cb, release_cb) = if let Some(key) = self.keys.get(&*key_name) {
             let is_shift_set = ModifierState::Shift.is_set(self.view_flags);
@@ -400,9 +504,14 @@ impl KeyboardState {
             let primary_text_size = (primary_height - 1)
                 .val()
                 .min((self.primary_text_size_u * unit).val());
-            let mut column: Column<Message> = Column::new();
             let primary_key_value = key.primary();
             let secondary_key_values = key.secondaries();
+            visual_kind = classify_key(primary_key_value);
+            modifier_active = match visual_kind {
+                KeyVisualKind::Modifier(m) => m.is_set(self.view_flags),
+                _ => false,
+            };
+
             let (primary, secondary) = if is_shift_set ^ is_caps_lock_set {
                 (
                     secondary_key_values.first().unwrap_or(primary_key_value),
@@ -411,51 +520,85 @@ impl KeyboardState {
             } else {
                 (primary_key_value, secondary_key_values.first())
             };
-            let middle = Text::new(primary.symbol())
-                .shaping(Shaping::Advanced)
-                .font(primary.font().unwrap_or(self.font));
-            let mut top = Row::new().spacing(unit / 2.);
-            let mut has_secondary = false;
-            for secondary in secondary
-                .into_iter()
-                .chain(secondary_key_values.iter().skip(1))
+
+            let key_content: Element<'a, Message> = if let Some(icon_kind) =
+                key_icon_kind(primary_key_value, modifier_active)
             {
-                has_secondary = true;
-                let text = Text::new(secondary.symbol())
-                    .font(secondary.font().unwrap_or(self.font))
+                let icon_size = (primary_text_size * 1.15).clamp(15.0, 24.0);
+                Container::new(icon(icon_kind, icon_size))
+                    .width(inner_width)
+                    .height(inner_height)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+                    .into()
+            } else if visual_kind == KeyVisualKind::Space {
+                Container::new(
+                    Text::new(primary.symbol())
+                        .shaping(Shaping::Advanced)
+                        .font(primary.font().unwrap_or(self.font))
+                        .size((primary_text_size * 0.88).max(11.0))
+                        .color(theme_style.secondary_text.scale_alpha(0.75)),
+                )
+                .width(inner_width)
+                .height(inner_height)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .into()
+            } else {
+                let mut column: Column<'a, Message> = Column::new();
+                let middle = Text::new(primary.symbol())
                     .shaping(Shaping::Advanced)
-                    .height(secondary_height)
-                    .size(secondary_text_size)
-                    .align_y(Vertical::Center);
-                top = top.push(text);
-            }
-            let key_value = key.key_value(is_shift_set, is_caps_lock_set);
-            if has_secondary {
-                column = column
-                    .push(Container::new(top).align_right(inner_width))
-                    .push(
+                    .font(primary.font().unwrap_or(self.font));
+                let mut top = Row::new().spacing(unit / 2.);
+                let mut has_secondary = false;
+                for secondary in secondary
+                    .into_iter()
+                    .chain(secondary_key_values.iter().skip(1))
+                {
+                    has_secondary = true;
+                    let text = Text::new(secondary.symbol())
+                        .font(secondary.font().unwrap_or(self.font))
+                        .shaping(Shaping::Advanced)
+                        .height(secondary_height)
+                        .size(secondary_text_size)
+                        .color(theme_style.secondary_text)
+                        .align_y(Vertical::Center);
+                    top = top.push(text);
+                }
+                if has_secondary {
+                    column = column
+                        .push(
+                            Container::new(top)
+                                .align_right(inner_width)
+                                .padding(Padding::default().right(2.0)),
+                        )
+                        .push(
+                            middle
+                                .width(inner_width)
+                                .height(primary_height)
+                                .size(primary_text_size)
+                                .align_y(Vertical::Center)
+                                .align_x(Horizontal::Center),
+                        );
+                } else {
+                    // If there is no secondary, set it in the middle of the key
+                    column = column.push(
                         middle
                             .width(inner_width)
-                            .height(primary_height)
+                            .height(inner_height)
                             .size(primary_text_size)
                             .align_y(Vertical::Center)
                             .align_x(Horizontal::Center),
                     );
-            } else {
-                // If there is no secondary, set it in the middle of the key
-                column = column.push(
-                    middle
-                        .width(inner_width)
-                        .height(inner_height)
-                        .size(primary_text_size)
-                        .align_y(Vertical::Center)
-                        .align_x(Horizontal::Center),
-                );
-            }
+                }
+                column.into()
+            };
+
+            let key_value = key.key_value(is_shift_set, is_caps_lock_set);
             let id = self.id;
             let common = KeyEventCommon::new(id, key_name, key_value);
             (
-                Element::from(column),
+                key_content,
                 Some({
                     let common = common.clone();
                     move |key_widget_event| {
@@ -476,13 +619,71 @@ impl KeyboardState {
             tracing::debug!("{key_name} is not found");
             (Element::from(Text::new("")), None, None)
         };
+
         KeyWidget::new(content)
-            .style(|theme: &Theme, status| {
-                let mut style = theme.style(&<Theme as ExtButtonCatalog>::custom_default(), status);
-                if let Some(background) = &mut style.background {
-                    *background = state.adjust_secondary_background(*background);
+            .style(move |_theme: &Theme, status| {
+                let (base_bg, base_fg) = match visual_kind {
+                    KeyVisualKind::Enter => (theme_style.enter_background, theme_style.enter_text),
+                    KeyVisualKind::Backspace => (
+                        theme_style.function_key_background,
+                        theme_style.backspace_accent,
+                    ),
+                    KeyVisualKind::Modifier(_) if modifier_active => (
+                        theme_style.modifier_active_background,
+                        theme_style.modifier_active_text,
+                    ),
+                    KeyVisualKind::Function | KeyVisualKind::Modifier(_) => {
+                        (theme_style.function_key_background, theme_style.text)
+                    }
+                    KeyVisualKind::Normal | KeyVisualKind::Space => {
+                        (theme_style.key_background, theme_style.text)
+                    }
+                };
+
+                let (bg_color, text_color) = match status {
+                    ButtonStatus::Active => (base_bg, base_fg),
+                    ButtonStatus::Hovered => match visual_kind {
+                        KeyVisualKind::Backspace => (
+                            theme_style.backspace_accent.scale_alpha(0.22),
+                            theme_style.backspace_accent,
+                        ),
+                        KeyVisualKind::Enter => (theme_style.accent, theme_style.enter_text),
+                        KeyVisualKind::Modifier(_) if modifier_active => (
+                            theme_style.modifier_active_background,
+                            theme_style.modifier_active_text,
+                        ),
+                        _ => (theme_style.key_hover, theme_style.text),
+                    },
+                    ButtonStatus::Pressed => match visual_kind {
+                        KeyVisualKind::Backspace => {
+                            (theme_style.backspace_accent, theme_style.key_pressed_text)
+                        }
+                        _ => (theme_style.key_pressed, theme_style.key_pressed_text),
+                    },
+                    ButtonStatus::Disabled => (base_bg.scale_alpha(0.45), base_fg.scale_alpha(0.45)),
+                };
+
+                let border_color = match visual_kind {
+                    KeyVisualKind::Modifier(_) if modifier_active => {
+                        theme_style.accent.scale_alpha(0.65)
+                    }
+                    KeyVisualKind::Enter => theme_style.enter_background.scale_alpha(0.4),
+                    _ => theme_style.border_color.scale_alpha(0.35),
+                };
+
+                let bg = state.adjust_secondary_background(
+                    Background::Color(bg_color.scale_alpha(theme_style.key_opacity)),
+                );
+
+                ButtonStyle {
+                    background: Some(bg),
+                    text_color,
+                    border: border::rounded(theme_style.key_radius)
+                        .width(0.8)
+                        .color(border_color),
+                    shadow: Shadow::default(),
+                    ..Default::default()
                 }
-                style
             })
             .on_press_with(press_cb)
             .on_release_with(release_cb)
@@ -496,6 +697,7 @@ impl KeyboardState {
         &self,
         unit: KLength,
         size: (KLength, KLength),
+        theme_style: ThemeStyle,
     ) -> Option<Element<'_, Message>> {
         const MARGIN_U: u32 = 1;
         let (width, height) = size;
@@ -510,20 +712,35 @@ impl KeyboardState {
         let mut popup_key_area_width = KLength::default();
         if holding_key_state.secondary_shown {
             for secondary in key.secondaries().iter() {
-                row = row.push(self.new_popup_key(holding_key_state, secondary, unit));
+                row = row.push(self.new_popup_key(holding_key_state, secondary, unit, theme_style));
                 popup_key_area_width += self.popup_key_width_u * unit;
             }
-            row = row.push(self.new_popup_key(holding_key_state, key.primary(), unit));
+            row = row.push(self.new_popup_key(
+                holding_key_state,
+                key.primary(),
+                unit,
+                theme_style,
+            ));
             popup_key_area_width += self.popup_key_width_u * unit;
         } else {
             if Key::is_shifted(is_shift_set, is_caps_lock_set) {
                 if let Some(first) = key.secondaries().first() {
-                    row = row.push(self.new_popup_key(holding_key_state, first, unit));
+                    row = row.push(self.new_popup_key(holding_key_state, first, unit, theme_style));
                 } else {
-                    row = row.push(self.new_popup_key(holding_key_state, key.primary(), unit));
+                    row = row.push(self.new_popup_key(
+                        holding_key_state,
+                        key.primary(),
+                        unit,
+                        theme_style,
+                    ));
                 }
             } else {
-                row = row.push(self.new_popup_key(holding_key_state, key.primary(), unit));
+                row = row.push(self.new_popup_key(
+                    holding_key_state,
+                    key.primary(),
+                    unit,
+                    theme_style,
+                ));
             }
             popup_key_area_width += self.popup_key_width_u * unit;
         }
@@ -546,15 +763,23 @@ impl KeyboardState {
 
         // calculate padding.
         let padding = Padding::default().left(left_x).top(top_y);
+        let radius = theme_style.key_radius;
         Some(
-            Container::new(Container::new(row).style(|theme| {
-                let mut style = ContainerStyle::default();
-                style.shadow.offset = [1.0, 1.0].into();
-                style.shadow.color = theme.extended_palette().background.weak.color;
-                style.shadow.blur_radius = 5.;
-                style.border = style.border.rounded(5);
-                style.background = Some(theme.extended_palette().primary.weak.color.into());
-                style
+            Container::new(Container::new(row).style(move |_theme| ContainerStyle {
+                background: Some(theme_style.key_background.into()),
+                border: border::rounded(radius)
+                    .width(1.0)
+                    .color(theme_style.accent.scale_alpha(0.55)),
+                shadow: if theme_style.enable_shadow {
+                    Shadow {
+                        color: iced::Color::BLACK.scale_alpha(theme_style.shadow_opacity),
+                        offset: Vector::new(0.0, 2.0),
+                        blur_radius: 6.0,
+                    }
+                } else {
+                    Shadow::default()
+                },
+                ..Default::default()
             }))
             .padding(padding)
             .width(width)
@@ -692,6 +917,7 @@ impl KeyboardState {
                 KeyState {
                     pressed_time,
                     selected_key_value: common.key_value.clone(),
+                    repeated: false,
                 }
             });
         }
@@ -748,6 +974,10 @@ impl KeyboardState {
         if let Some(key_state) = self.pressed_keys.remove(&common.key_name) {
             self.holding_key_state
                 .take_if(|s| s.name == common.key_name);
+
+            if key_state.repeated {
+                return Message::nothing();
+            }
 
             let pressed_time = key_state.pressed_time;
             let released_time = now();
@@ -847,6 +1077,13 @@ impl KeyboardState {
         }
 
         if let Some(key) = self.keys.get(&*common.key_name) {
+            if key.primary().keysym() == Keysym::BackSpace && key.secondaries().is_empty() {
+                let timeout = self.holding_timeout;
+                return task.chain(Task::future(async move {
+                    time::sleep(timeout).await;
+                    KeyEvent::new(common, KeyEventInner::AutoRepeat(pressed_time)).into()
+                }));
+            }
             self.holding_key_state = Some(HoldingKeyState {
                 name: common.key_name.clone(),
                 key_widget_event,
@@ -863,6 +1100,47 @@ impl KeyboardState {
             });
         }
         task
+    }
+
+    fn auto_repeat_key(&mut self, common: KeyEventCommon, pressed_time: u128) -> Task<Message> {
+        let Some(key_state) = self.pressed_keys.get_mut(&common.key_name) else {
+            return Message::nothing();
+        };
+        if key_state.pressed_time != pressed_time {
+            return Message::nothing();
+        }
+        key_state.repeated = true;
+        let ts = now();
+        let reqs = vec![
+            ProcessKeyEventRequest {
+                key_value: common.key_value.clone(),
+                is_release: false,
+                time: ts,
+            },
+            ProcessKeyEventRequest {
+                key_value: common.key_value.clone(),
+                is_release: true,
+                time: ts.saturating_add(1),
+            },
+        ];
+        let key_name = common.key_name.clone();
+        self.clear_fcitx5_hidden()
+            .chain(
+                self.keyboard_backend
+                    .process_key_events(&mut self.keyboard_backend_state, reqs, self.font)
+                    .map(move |r| {
+                        r.unwrap_or_else(|e| {
+                            app::error_with_context(
+                                e,
+                                format!("repeat key event failed: {}", key_name),
+                            )
+                        })
+                    }),
+            )
+            .chain(Task::future(async move {
+                time::sleep(Duration::from_millis(65)).await;
+                KeyEvent::new(common, KeyEventInner::AutoRepeat(pressed_time)).into()
+            }))
     }
 
     fn set_held(&mut self, common: KeyEventCommon, pressed_time: u128) {
@@ -963,6 +1241,7 @@ enum KeyEventInner {
     Pressed(KeyWidgetEvent),
     Holding(KeyWidgetEvent, u128),
     Held(u128),
+    AutoRepeat(u128),
     Released(KeyWidgetEvent),
     SelectSecondary,
     UnselectSecondary,

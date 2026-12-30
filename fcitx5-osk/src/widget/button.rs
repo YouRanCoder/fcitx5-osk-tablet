@@ -24,11 +24,11 @@ use iced::{
     window::Event as WindowEvent,
 };
 
-use crate::state::StateExtractor;
+use crate::{state::StateExtractor, theme::ThemeStyle};
 
 pub mod key;
 
-pub const BORDER_RADIUS: f32 = 5.;
+pub const BORDER_RADIUS: f32 = 11.;
 
 /// Local state of the [`ExtButton`].
 #[derive(Default)]
@@ -497,14 +497,15 @@ pub fn button_container<'a, Message>(
     state: &'a dyn StateExtractor,
     content: impl Into<Element<'a, Message, Theme, Renderer>>,
 ) -> Container<'a, Message, Theme, Renderer> {
+    let radius = state.theme_style().key_radius;
     Container::new(content)
         .center_y(Length::Shrink)
         .center_x(Length::Shrink)
-        .style(|theme: &Theme| ContainerStyle {
+        .style(move |theme: &Theme| ContainerStyle {
             background: Some(state.adjust_secondary_background(
                 theme.extended_palette().background.base.color.into(),
             )),
-            border: border::rounded(BORDER_RADIUS),
+            border: border::rounded(radius),
             ..Default::default()
         })
         .padding(DEFAULT_PADDING)
@@ -608,5 +609,129 @@ pub fn button_text_danger_class(theme: &Theme, status: ButtonStatus) -> ButtonSt
             ..base
         },
         ButtonStatus::Disabled => button_disabled(base),
+    }
+}
+
+pub fn toolbar_icon_button_style(
+    theme_style: ThemeStyle,
+    active: bool,
+) -> impl Fn(&Theme, ButtonStatus) -> ButtonStyle {
+    let radius = theme_style.key_radius.min(10.0);
+    move |_theme, status| {
+        let (bg, fg) = match status {
+            ButtonStatus::Active => {
+                if active {
+                    (
+                        Some(Background::Color(theme_style.accent.scale_alpha(0.2))),
+                        theme_style.accent,
+                    )
+                } else {
+                    (None, theme_style.secondary_text)
+                }
+            }
+            ButtonStatus::Hovered => (
+                Some(Background::Color(theme_style.key_hover.scale_alpha(0.9))),
+                theme_style.text,
+            ),
+            ButtonStatus::Pressed => (
+                Some(Background::Color(theme_style.key_pressed)),
+                theme_style.key_pressed_text,
+            ),
+            ButtonStatus::Disabled => (None, theme_style.secondary_text.scale_alpha(0.35)),
+        };
+
+        ButtonStyle {
+            background: bg,
+            text_color: fg,
+            border: border::rounded(radius),
+            ..Default::default()
+        }
+    }
+}
+
+pub fn toolbar_pill_button_style(
+    theme_style: ThemeStyle,
+    accent_active: bool,
+) -> impl Fn(&Theme, ButtonStatus) -> ButtonStyle {
+    let radius = theme_style.key_radius.min(10.0);
+    move |_theme, status| {
+        let (bg, fg, border_color) = match status {
+            ButtonStatus::Active => {
+                if accent_active {
+                    (
+                        theme_style.accent.scale_alpha(0.18),
+                        theme_style.accent,
+                        theme_style.accent.scale_alpha(0.38),
+                    )
+                } else {
+                    (
+                        theme_style.toolbar_pill_background.scale_alpha(0.95),
+                        theme_style.text,
+                        theme_style.border_color.scale_alpha(0.75),
+                    )
+                }
+            }
+            ButtonStatus::Hovered => (
+                theme_style.key_hover,
+                theme_style.text,
+                theme_style.accent.scale_alpha(0.45),
+            ),
+            ButtonStatus::Pressed => (
+                theme_style.key_pressed,
+                theme_style.key_pressed_text,
+                theme_style.key_pressed,
+            ),
+            ButtonStatus::Disabled => (
+                theme_style.toolbar_pill_background.scale_alpha(0.5),
+                theme_style.secondary_text.scale_alpha(0.4),
+                Color::TRANSPARENT,
+            ),
+        };
+
+        ButtonStyle {
+            background: Some(Background::Color(bg)),
+            text_color: fg,
+            border: border::rounded(radius).width(1.0).color(border_color),
+            ..Default::default()
+        }
+    }
+}
+
+pub fn candidate_item_button_style(
+    theme_style: ThemeStyle,
+    is_primary: bool,
+) -> impl Fn(&Theme, ButtonStatus) -> ButtonStyle {
+    let radius = theme_style.key_radius.min(10.0);
+    move |_theme, status| {
+        let (bg, fg) = match status {
+            ButtonStatus::Active => {
+                if is_primary {
+                    (
+                        Some(Background::Color(
+                            theme_style.candidate_first_background,
+                        )),
+                        theme_style.candidate_first_text,
+                    )
+                } else {
+                    (None, theme_style.text)
+                }
+            }
+            ButtonStatus::Hovered => (
+                Some(Background::Color(theme_style.key_hover)),
+                theme_style.text,
+            ),
+            ButtonStatus::Pressed => (
+                Some(Background::Color(theme_style.key_pressed)),
+                theme_style.key_pressed_text,
+            ),
+            ButtonStatus::Disabled => (None, theme_style.secondary_text.scale_alpha(0.4)),
+        };
+
+        ButtonStyle {
+            background: bg,
+            text_color: fg,
+            border: border::rounded(radius),
+            ..Default::default()
+        }
     }
 }

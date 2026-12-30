@@ -1,0 +1,134 @@
+name = "Breeze Dark"
+
+[palette]
+background = "#1B1E20"
+text = "#EFF0F1"
+primary = "#3DAEE9"
+success = "#27AE60"
+danger = "#DA4453"
+warning = "#F67400"
+
+[extended_palette]
+is_dark = true
+
+[extended_palette.background.base]
+color = "#2A2E32"
+text = "#EFF0F1"
+
+[extended_palette.background.weak]
+color = "#232629"
+text = "#EFF0F1"
+
+[extended_palette.background.strong]
+color = "#1B1E20"
+text = "#EFF0F1"
+
+[extended_palette.background.weakest]
+color = "#181B1D"
+text = "#EFF0F1"
+
+[extended_palette.background.weaker]
+color = "#202326"
+text = "#EFF0F1"
+
+[extended_palette.background.neutral]
+color = "#2A2E32"
+text = "#EFF0F1"
+
+[extended_palette.background.stronger]
+color = "#363B40"
+text = "#EFF0F1"
+
+[extended_palette.background.strongest]
+color = "#43494F"
+text = "#EFF0F1"
+
+[extended_palette.primary.base]
+color = "#3DAEE9"
+text = "#1B1E20"
+
+[extended_palette.primary.weak]
+color = "#243F4E"
+text = "#EFF0F1"
+
+[extended_palette.primary.strong]
+color = "#2980B9"
+text = "#EFF0F1"
+
+[extended_palette.secondary.base]
+color = "#9B59B6"
+text = "#EFF0F1"
+
+[extended_palette.secondary.weak]
+color = "#312638"
+text = "#EFF0F1"
+
+[extended_palette.secondary.strong]
+color = "#8E44AD"
+text = "#EFF0F1"
+
+[extended_palette.success.base]
+color = "#27AE60"
+text = "#1B1E20"
+
+[extended_palette.success.weak]
+color = "#1E3629"
+text = "#2ECC71"
+
+[extended_palette.success.strong]
+color = "#2ECC71"
+text = "#1B1E20"
+
+[extended_palette.danger.base]
+color = "#DA4453"
+text = "#EFF0F1"
+
+[extended_palette.danger.weak]
+color = "#3C2225"
+text = "#F06472"
+
+[extended_palette.danger.strong]
+color = "#C0392B"
+text = "#EFF0F1"
+
+[extended_palette.warning.base]
+color = "#F67400"
+text = "#1B1E20"
+
+[extended_palette.warning.weak]
+color = "#3D2B1B"
+text = "#FDBC4B"
+
+[extended_palette.warning.strong]
+color = "#E67E22"
+text = "#1B1E20"
+
+[style]
+keyboard_background = "#1B1E20"
+key_background = "#2A2E32"
+function_key_background = "#232629"
+key_hover = "#363B40"
+key_pressed = "#3DAEE9"
+key_pressed_text = "#1B1E20"
+text = "#EFF0F1"
+secondary_text = "#BDC3C7"
+accent = "#3DAEE9"
+secondary_accent = "#9B59B6"
+enter_background = "#3DAEE9"
+enter_text = "#1B1E20"
+backspace_accent = "#DA4453"
+modifier_active_background = "#3DAEE9"
+modifier_active_text = "#1B1E20"
+toolbar_pill_background = "#232629"
+candidate_first_background = "#243F4E"
+candidate_first_text = "#3DAEE9"
+drag_handle_color = "#5A6066"
+border_color = "#363B40"
+key_radius = 10.0
+window_radius = 20.0
+row_spacing = 6.0
+keyboard_padding = 12.0
+keyboard_opacity = 0.94
+key_opacity = 0.98
+enable_shadow = false
+shadow_opacity = 0.16

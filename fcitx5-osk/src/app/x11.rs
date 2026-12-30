@@ -14,6 +14,7 @@ pub use crate::app::x11::output::{OutputContext, OutputGeometry};
 use crate::{
     app::{self, Keyboard, Message},
     config::ConfigManager,
+    font,
     misc::NamedSubscriptionData,
     window::x11::X11WindowManager,
 };
@@ -135,6 +136,12 @@ pub fn start(
     modifier_workaround: bool,
     shutdown_flag: ShutdownFlag,
 ) -> Result<()> {
+    let default_font = if let Some(font) = config_manager.as_ref().default_font() {
+        font::load(font)
+    } else {
+        Default::default()
+    };
+
     // each eventloop should has its own connection.
     let output_context = OutputContext::new(xcb_connection)?;
 
@@ -160,6 +167,7 @@ pub fn start(
         X11Keyboard::view,
     )
     .title(clap::crate_name!())
+    .default_font(default_font)
     .theme(X11Keyboard::theme)
     .style(X11Keyboard::style)
     .subscription(X11Keyboard::subscription)

@@ -39,8 +39,9 @@ use crate::{
     },
     misc::NamedSubscriptionData,
     state::{
-        CloseOpSource, ImEvent, KeyEvent, KeyboardBackend, KeyboardEvent, LayoutEvent, State,
-        StateExtractor, StoreEvent, ThemeEvent, UpdateConfigEvent, WindowEvent, WindowManagerEvent,
+        ActivePanel, CloseOpSource, ImEvent, KeyEvent, KeyboardBackend, KeyboardEvent, LayoutEvent,
+        State, StateExtractor, StoreEvent, ThemeEvent, UpdateConfigEvent, WindowEvent,
+        WindowManagerEvent,
     },
     window::{self, WindowManager},
 };
@@ -436,7 +437,7 @@ where
                 task = task.chain(self.state.on_store_event(event));
             }
             Message::ThemeEvent(event) => {
-                self.state.on_theme_event(event);
+                task = task.chain(self.state.on_theme_event(event));
             }
             Message::UpdateConfigEvent(event) => {
                 task = task.chain(self.state.on_update_config_event(event));
@@ -480,7 +481,14 @@ where
                         }
                     }
                     Fcitx5VirtualkeyboardImPanelEvent::UpdateCandidateArea(state) => {
+                        let is_empty = state.candidate_text_list().is_empty();
                         self.state.im_mut().update_candidate_area_state(state);
+                        if is_empty
+                            && self.state.window_manager().active_panel()
+                                == ActivePanel::CandidateExpanded
+                        {
+                            self.state.window_manager_mut().close_sub_panel();
+                        }
                     }
                     _ => {}
                 }

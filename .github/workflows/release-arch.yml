@@ -1,0 +1,135 @@
+name: Build & Release Arch Linux Packages
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Publish GitHub Release (requires release_tag)'
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: 'Tag name when create_release is true (e.g. v0.2.1-tablet.1)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-arch:
+    name: Build Arch Linux x86_64 Packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare Cargo cache directory
+        run: mkdir -p "${{ runner.temp }}/cargo-cache/home" "${{ runner.temp }}/cargo-cache/target"
+
+      - name: Restore Cargo cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/cargo-cache/home/registry
+            ${{ runner.temp }}/cargo-cache/home/git
+            ${{ runner.temp }}/cargo-cache/target
+          key: arch-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            arch-cargo-
+
+      - name: Build split Arch packages inside archlinux:base-devel
+        run: |
+          mkdir -p "${PWD}/dist"
+          docker run --rm \
+            -v "${PWD}:/work" \
+            -v "${{ runner.temp }}/cargo-cache:/cargo-cache" \
+            archlinux:base-devel \
+            bash -euxo pipefail -c '
+              pacman-key --init
+              pacman -Syu --noconfirm --needed \
+                git cmake rust pkgconf openssl wayland libxkbcommon libxcb fcitx5
+
+              useradd -m -s /bin/bash builder
+              mkdir -p /tmp/pkgbuild /cargo-cache/home /cargo-cache/target /work/dist
+              cp /work/pkg/arch/PKGBUILD /tmp/pkgbuild/PKGBUILD
+              chown -R builder:builder /tmp/pkgbuild /cargo-cache
+
+              su - builder -c "
+                set -euxo pipefail
+                git config --global --add safe.directory /work
+                export FCITX5_OSK_SRC=/work
+                export CARGO_HOME=/cargo-cache/home
+                export CARGO_TARGET_DIR=/cargo-cache/target
+                export CARGO_INCREMENTAL=0
+                cd /tmp/pkgbuild
+                makepkg -f --noconfirm --nodeps
+              "
+
+              cp -f /tmp/pkgbuild/*.pkg.tar.zst /work/dist/
+
+              STAGE=/tmp/bundle/fcitx5-osk-tablet
+              mkdir -p "${STAGE}/themes"
+              cp -f /cargo-cache/target/release/fcitx5-osk "${STAGE}/"
+              cp -f /cargo-cache/target/release/fcitx5-osk-key-helper "${STAGE}/"
+              cp -f /cargo-cache/target/release/fcitx5-osk-kwin-launcher "${STAGE}/"
+              cp -f /work/pkg/share/fcitx5-osk/themes/*.toml "${STAGE}/themes/"
+              cp -f /work/pkg/share/fcitx5-osk/config.example.toml "${STAGE}/"
+              cp -f /work/LICENSE "${STAGE}/LICENSE"
+              tar -C /tmp/bundle -czf /work/dist/fcitx5-osk-tablet-linux-x86_64.tar.gz fcitx5-osk-tablet
+
+              (cd /work/dist && sha256sum *.pkg.tar.zst *.tar.gz > SHA256SUMS)
+              ls -lh /work/dist
+            '
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fcitx5-osk-tablet-arch-x86_64
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true && inputs.release_tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+          name: fcitx5-osk-tablet ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+          files: |
+            dist/*.pkg.tar.zst
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          body: |
+            ## fcitx5-osk-tablet — Arch Linux x86_64 Release
+
+            > **Credits & License / 致谢与协议**
+            >
+            > This release is a tablet-first fork of [fortime/fcitx5-osk](https://github.com/fortime/fcitx5-osk) by **fortime**, redistributed under the original **MIT License** (`LICENSE` included in all packages).
+            > 衷心感谢原作者 [fortime](https://github.com/fortime) 及上游社区贡献者。
+
+            ### Highlights / 本次更新亮点
+            - **Built-in OLED themes**: `Mocha OLED` (default), `Breeze Dark`, `Pure Black OLED` (keeps `Breeze Light`)
+            - **Modern rounded UI**: Rounded keys (`11px`) and window (`22px`), optional subtle shadow disabled by default for low N6000/iGPU overhead
+            - **Refactored top toolbar**: Removed permanent IM/theme dropdowns; Globe quick switch + `中/英` status pill (IM picker) + centered drag handle + Settings + Hide Keyboard
+            - **Chinese candidate bar**: Variable-width pills, highlighted primary candidate, paging, and expandable multi-row grid with zero layout jump
+            - **Inline SVG icons & Backspace auto-repeat**: Clean cached stroke SVGs inheriting button states, plus long-press continuous Backspace deletion
+
+            ### Install on Arch Linux / 安装方式
+            ```bash
+            sha256sum -c SHA256SUMS
+            sudo pacman -U fcitx5-osk-tablet-*.pkg.tar.zst
+            ```
+
+            > Note: `fcitx5-osk-tablet` conflicts with/replaces upstream `fcitx5-osk` / `fcitx5-osk-git`.
+            > To revert to upstream packages at any time, run `sudo pacman -S fcitx5-osk-git` (or reinstall your original cached package from `/var/cache/pacman/pkg/` or `~/.cache/yay/fcitx5-osk-git/`).
+            > Standalone tarball (`fcitx5-osk-tablet-linux-x86_64.tar.gz`) is also provided for side-by-side testing without touching `/usr/bin/fcitx5-osk`.

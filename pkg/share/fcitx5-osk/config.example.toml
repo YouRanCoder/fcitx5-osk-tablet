@@ -1,0 +1,19 @@
+# Recommended tablet configuration for ASUS Vivobook 13 Slate OLED T3300KA
+# Screen: 1920x1080 @ 135% KDE scaling (~1423x800 logical landscape)
+
+# Theme: "Mocha OLED", "Breeze Dark", "Pure Black OLED", "Breeze Light", or "Auto"
+theme = "Mocha OLED"
+dark_theme = "Mocha OLED"
+light_theme = "Breeze Light"
+
+# Fonts (requires Inter and LXGW WenKai Screen installed)
+default_font = "Inter"
+
+# Keyboard width in logical pixels
+landscape_width = 1080.0
+portrait_width = 760.0
+
+# Input method specific fonts (Chinese candidates and labels)
+[im_font_mapping]
+pinyin = "LXGW WenKai Screen"
+rime = "LXGW WenKai Screen"

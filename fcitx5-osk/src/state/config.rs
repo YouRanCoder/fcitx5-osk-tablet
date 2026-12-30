@@ -620,6 +620,34 @@ impl ConfigState {
                     should_display: default_should_display,
                 },
                 Field {
+                    name: "Theme",
+                    id: "theme",
+                    typ: DynamicEnumDesc::<String> {
+                        variants_and_selected: |state| {
+                            let theme_names = state
+                                .theme_names()
+                                .iter()
+                                .map(|theme_name| ValueAndDescription {
+                                    value: theme_name.clone(),
+                                    desc: theme_name.clone(),
+                                })
+                                .collect();
+                            let current = state.config().theme();
+                            (
+                                theme_names,
+                                Some(ValueAndDescription {
+                                    value: current.clone(),
+                                    desc: current.clone(),
+                                }),
+                            )
+                        },
+                        is_enabled: |_| true,
+                        on_selected: |_, d| Message::from(UpdateConfigEvent::Theme(d.value)),
+                    }
+                    .into(),
+                    should_display: default_should_display,
+                },
+                Field {
                     name: "Dark Theme",
                     id: "dark_theme",
                     typ: DynamicEnumDesc::<String> {
@@ -827,8 +855,16 @@ impl ConfigState {
                 set_theme,
                 |_| Message::from(ThemeEvent::Updated)
             },
-            @DarkTheme => {option_config_eq!(dark_theme), set_dark_theme},
-            @LightTheme => {option_config_eq!(light_theme), set_light_theme},
+            @DarkTheme => {
+                option_config_eq!(dark_theme),
+                set_dark_theme,
+                |_| Message::from(ThemeEvent::Updated)
+            },
+            @LightTheme => {
+                option_config_eq!(light_theme),
+                set_light_theme,
+                |_| Message::from(ThemeEvent::Updated)
+            },
             @PreferredOutputName => {
                 option_config_eq!(preferred_output_name),
                 set_preferred_output_name,

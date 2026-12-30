@@ -1,0 +1,89 @@
+# Maintainer: YouRanCoder <https://github.com/YouRanCoder/fcitx5-osk-tablet>
+# Upstream: fortime <https://github.com/fortime/fcitx5-osk> (MIT License)
+
+pkgbase=fcitx5-osk-tablet
+pkgname=('fcitx5-osk-tablet' 'fcitx5-osk-tablet-kwin-launcher')
+pkgver=0.2.1.r24.g693d2ad
+pkgrel=1
+pkgdesc="Tablet-first fork of fcitx5-osk (Mocha OLED theme, rounded keys, clean toolbar & Chinese Pinyin UX)"
+arch=('x86_64')
+url="https://github.com/YouRanCoder/fcitx5-osk-tablet"
+license=('MIT')
+makedepends=(
+    'cargo'
+    'cmake'
+    'git'
+    'pkgconf'
+    'openssl'
+    'wayland'
+    'libxkbcommon'
+    'libxcb'
+    'fcitx5'
+)
+options=('!lto' '!debug')
+
+# Point FCITX5_OSK_SRC to your local git checkout when building locally with `makepkg -si`
+_srcdir="${FCITX5_OSK_SRC:-${PWD}/../..}"
+
+pkgver() {
+    cd "$_srcdir"
+    if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        printf "0.2.1.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+    else
+        printf "0.2.1.r0.glocal"
+    fi
+}
+
+build() {
+    local build_dir="${srcdir}/build"
+    local cargo_target="${CARGO_TARGET_DIR:-${build_dir}/cargo_target}"
+
+    cmake -B "$build_dir" -S "$_srcdir" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCARGO_TARGET_DIR="$cargo_target"
+
+    env CARGO_INCREMENTAL=0 cmake --build "$build_dir" --target build_rust
+}
+
+package_fcitx5-osk-tablet() {
+    pkgdesc="Fcitx5 on-screen keyboard redesigned for Linux 2-in-1 tablets (Mocha OLED theme, modern toolbar & rounded keys)"
+    depends=(
+        'fcitx5'
+        'wayland'
+        'libxkbcommon'
+        'libxcb'
+        'openssl'
+        'gcc-libs'
+        'glibc'
+    )
+    optdepends=(
+        'inter-font: recommended Latin UI font'
+        'ttf-lxgw-wenkai-screen: recommended Chinese font'
+        'noto-fonts-cjk: CJK fallback font'
+        'jetbrains-mono-nerd: monospace font'
+        'fcitx5-osk-tablet-kwin-launcher: KWin lock/login screen integration'
+    )
+    provides=('fcitx5-osk' 'fcitx5-osk-git')
+    conflicts=('fcitx5-osk' 'fcitx5-osk-git')
+
+    local build_dir="${srcdir}/build"
+    DESTDIR="$pkgdir" cmake --install "$build_dir" --component Fcitx5Osk
+    install -Dm644 "$_srcdir/LICENSE" "$pkgdir/usr/share/licenses/${pkgname}/LICENSE"
+}
+
+package_fcitx5-osk-tablet-kwin-launcher() {
+    pkgdesc="KWin Wayland launcher for fcitx5-osk-tablet (lock screen and SDDM support)"
+    depends=(
+        'fcitx5-osk'
+        'wayland'
+        'gcc-libs'
+        'glibc'
+    )
+    provides=('fcitx5-osk-kwin-launcher' 'fcitx5-osk-kwin-launcher-git')
+    conflicts=('fcitx5-osk-kwin-launcher' 'fcitx5-osk-kwin-launcher-git')
+
+    local build_dir="${srcdir}/build"
+    DESTDIR="$pkgdir" cmake --install "$build_dir" --component Fcitx5OskKwinLauncher
+    install -Dm644 "$_srcdir/LICENSE" "$pkgdir/usr/share/licenses/${pkgname}/LICENSE"
+}

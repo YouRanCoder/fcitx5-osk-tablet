@@ -11,6 +11,7 @@ use crate::{
 pub struct ImState {
     cur_im: Option<Rc<InputMethodInfo>>,
     ims: HashMap<String, Rc<InputMethodInfo>>,
+    im_order: Vec<String>,
     im_names: Vec<String>,
     candidate_area_state: CandidateAreaState,
     keyboard_backend: KeyboardBackend,
@@ -21,6 +22,7 @@ impl ImState {
         Self {
             cur_im: Default::default(),
             ims: Default::default(),
+            im_order: Default::default(),
             im_names: Default::default(),
             candidate_area_state: Default::default(),
             keyboard_backend,
@@ -32,8 +34,68 @@ impl ImState {
         self.candidate_area_state.reset_cursor();
     }
 
+    #[allow(dead_code)]
     pub fn im_names(&self) -> &[String] {
         &self.im_names
+    }
+
+    pub fn im_infos(&self) -> Vec<&InputMethodInfo> {
+        self.im_order
+            .iter()
+            .filter_map(|name| self.ims.get(name).map(|im| im.as_ref()))
+            .collect()
+    }
+
+    pub fn cur_im_info(&self) -> Option<&InputMethodInfo> {
+        self.cur_im.as_deref()
+    }
+
+    pub fn next_im_name(&self) -> Option<String> {
+        if self.im_order.len() <= 1 {
+            return None;
+        }
+        let current = self.im_name().map(String::as_str);
+        let next_idx = match current.and_then(|cur| self.im_order.iter().position(|n| n == cur)) {
+            Some(idx) => (idx + 1) % self.im_order.len(),
+            None => 0,
+        };
+        self.im_order.get(next_idx).cloned()
+    }
+
+    /// Returns `(short_label, is_accent)` for the toolbar CN/EN indicator pill.
+    pub fn cur_im_badge(&self) -> (String, bool) {
+        let Some(im) = self.cur_im_info() else {
+            return ("英".to_string(), false);
+        };
+        let unique = im.unique_name().to_ascii_lowercase();
+        let lang = im.kanguage_code().to_ascii_lowercase();
+
+        const CJK_HINTS: [&str; 10] = [
+            "pinyin",
+            "rime",
+            "wbx",
+            "wbpy",
+            "shuangpin",
+            "cangjie",
+            "chewing",
+            "zhuyin",
+            "chinese",
+            "sunpinyin",
+        ];
+        if lang.starts_with("zh") || CJK_HINTS.iter().any(|h| unique.contains(h)) {
+            return ("中".to_string(), true);
+        }
+        if unique.starts_with("keyboard-") || lang.starts_with("en") {
+            return ("英".to_string(), false);
+        }
+        let label = im.label().trim();
+        if !label.is_empty() && label.chars().count() <= 3 {
+            return (label.to_string(), true);
+        }
+        if lang.len() >= 2 {
+            return (lang.chars().take(2).collect::<String>().to_uppercase(), true);
+        }
+        ("IM".to_string(), true)
     }
 
     pub fn im_name(&self) -> Option<&String> {
@@ -46,11 +108,16 @@ impl ImState {
 
     fn update_ims(&mut self, ims: Vec<InputMethodInfo>) {
         tracing::debug!("New im list: {:?}", ims);
-        self.ims = ims
-            .into_iter()
-            .map(|im| (im.unique_name().clone(), Rc::new(im)))
-            .collect();
-        self.im_names = self.ims.keys().cloned().collect();
+        let mut order = Vec::with_capacity(ims.len());
+        let mut map = HashMap::with_capacity(ims.len());
+        for im in ims {
+            let unique_name = im.unique_name().clone();
+            order.push(unique_name.clone());
+            map.insert(unique_name, Rc::new(im));
+        }
+        self.im_names = order.clone();
+        self.im_order = order;
+        self.ims = map;
     }
 
     pub(super) fn update_cur_im(&mut self, unique_name: &str) {
@@ -245,6 +312,13 @@ impl CandidateAreaState {
 
     pub fn cursor(&self) -> usize {
         self.cursor
+    }
+
+    pub fn global_cursor_index(&self) -> i32 {
+        self.fcitx5_state
+            .as_ref()
+            .map(|s| s.global_cursor_index())
+            .unwrap_or(0)
     }
 
     pub fn has_candidate(&self) -> bool {

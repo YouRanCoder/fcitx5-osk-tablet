@@ -303,11 +303,14 @@ where
                 .unwrap_or(Background::Color(Color::TRANSPARENT)),
         );
         // after padding we should use layout.children[0] instead of layout to draw content
+        let _ = renderer_style;
         self.content.as_widget().draw(
             &tree.children[0],
             renderer,
             theme,
-            renderer_style,
+            &renderer::Style {
+                text_color: style.text_color,
+            },
             layout
                 .children()
                 .next()
@@ -707,9 +710,14 @@ where
         viewport: &Rectangle,
     ) {
         let state: &PopupKeyState = tree.state.downcast_ref();
-        let mut style = theme.style(&self.class, ButtonStatus::Pressed);
+        let status = if state.is_active {
+            ButtonStatus::Pressed
+        } else {
+            ButtonStatus::Active
+        };
+        let mut style = theme.style(&self.class, status);
         if !state.is_active {
-            // use the background of outside container, theme.as_ref().extended_palette().primary.weak.color
+            // use the background of outside container
             style.background = None;
         }
         renderer.fill_quad(
@@ -723,11 +731,14 @@ where
                 .background
                 .unwrap_or(Background::Color(Color::TRANSPARENT)),
         );
+        let _ = renderer_style;
         self.content.as_widget().draw(
             &tree.children[0],
             renderer,
             theme,
-            renderer_style,
+            &renderer::Style {
+                text_color: style.text_color,
+            },
             layout
                 .children()
                 .next()
