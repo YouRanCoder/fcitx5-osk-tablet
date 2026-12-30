@@ -39,7 +39,7 @@ macro_rules! icon_handle {
         static $name: LazyLock<SvgHandle> = LazyLock::new(|| {
             SvgHandle::from_memory(
                 concat!(
-                    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">"#,
+                    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">"##,
                     $body,
                     r#"</svg>"#
                 )
@@ -83,7 +83,7 @@ icon_handle!(
 );
 static SHIFT_ACTIVE_SVG: LazyLock<SvgHandle> = LazyLock::new(|| {
     SvgHandle::from_memory(
-        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#ffffff" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l8 8h-4.5v7.5h-7V12H4z"/></svg>"#,
+        br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#ffffff" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l8 8h-4.5v7.5h-7V12H4z"/></svg>"##,
     )
 });
 icon_handle!(
