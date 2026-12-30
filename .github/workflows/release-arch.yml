@@ -38,7 +38,7 @@ jobs:
         run: mkdir -p "${{ runner.temp }}/cargo-cache/home" "${{ runner.temp }}/cargo-cache/target"
 
       - name: Restore Cargo cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/cargo-cache/home/registry
