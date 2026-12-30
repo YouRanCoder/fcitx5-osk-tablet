@@ -388,6 +388,16 @@ impl<WM> WindowManagerState<WM> {
     pub fn update_candidate_font(&mut self, font: Font) {
         self.layout.update_candidate_font(font);
     }
+
+    pub fn init_theme_metrics(
+        &mut self,
+        keyboard_padding: Option<f32>,
+        row_spacing: Option<f32>,
+    ) {
+        let _ = self
+            .layout
+            .update_theme_metrics(keyboard_padding, row_spacing);
+    }
 }
 
 impl<WM> WindowManagerState<WM>
@@ -488,7 +498,8 @@ where
         match self.window_type(id) {
             WindowType::Keyboard => {
                 let size = self.keyboard_window_size();
-                let theme_style = *params.state.theme_style();
+                let state = params.state;
+                let theme_style = *state.theme_style();
                 let bg_color = theme_style
                     .keyboard_background
                     .scale_alpha(theme_style.keyboard_opacity);
@@ -509,9 +520,7 @@ where
                         // Background
                         Container::new(Space::new().width(size.width).height(size.height)).style(
                             move |_theme: &Theme| ContainerStyle {
-                                background: Some(
-                                    params.state.adjust_primary_background(bg_color.into()),
-                                ),
+                                background: Some(state.adjust_primary_background(bg_color.into())),
                                 border: border::rounded(theme_style.window_radius)
                                     .width(1.0)
                                     .color(border_color),

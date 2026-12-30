@@ -110,7 +110,7 @@ impl<WM> State<WM> {
             .detect_theme_enabled
             .store(state.is_auto_theme(), Ordering::SeqCst);
         state.sync_theme(None);
-        let _ = state.window_manager.update_theme_metrics(
+        state.window_manager.init_theme_metrics(
             state.theme_style.keyboard_padding,
             state.theme_style.row_spacing,
         );

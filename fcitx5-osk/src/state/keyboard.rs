@@ -14,7 +14,7 @@ use std::{
 use anyhow::Result;
 use getset::Getters;
 use iced::{
-    Background, Element, Font, Padding, Shadow, Task, Theme, Vector,
+    Background, Element, Font, Length, Padding, Shadow, Task, Theme, Vector,
     alignment::{Horizontal, Vertical},
     border,
     futures::{channel::mpsc::UnboundedSender, lock::Mutex as IcedFuturesMutex},

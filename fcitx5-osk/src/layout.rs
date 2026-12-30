@@ -133,6 +133,14 @@ impl Mul<KLength> for &u32 {
     }
 }
 
+impl Mul<f32> for KLength {
+    type Output = Self;
+
+    fn mul(self, rhs: f32) -> Self::Output {
+        Self(self.0 * rhs)
+    }
+}
+
 impl Div<f32> for KLength {
     type Output = Self;
 
@@ -660,7 +668,7 @@ impl ToolbarLayout {
         let state = params.state;
         let height = self.height_u * unit;
         let font_size = font_size_u * unit;
-        let mut column = Column::new().spacing(unit * 0.5);
+        let mut column = Column::new().spacing(unit.val() * 0.5);
         let base = if params.state.im().candidate_area_state().has_candidate() {
             self.candidate_element(params, unit, candidate_font, font_size)
         } else {
@@ -670,7 +678,7 @@ impl ToolbarLayout {
         if self.quick_action_bar_shown {
             column = column.push(
                 Container::new(self.quick_action_bar_element(params, unit, font_size))
-                    .center_y(height + unit * 1.5)
+                    .center_y(height + KLength::from(unit.val() * 1.5))
                     .style(container_transparent_style(state)),
             );
         }
