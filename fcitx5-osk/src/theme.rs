@@ -36,6 +36,8 @@ pub struct ThemeStyle {
     pub modifier_active_background: Color,
     pub modifier_active_text: Color,
     pub toolbar_pill_background: Color,
+    pub preedit_background: Color,
+    pub preedit_text: Color,
     pub candidate_first_background: Color,
     pub candidate_first_text: Color,
     pub drag_handle_color: Color,
@@ -46,6 +48,7 @@ pub struct ThemeStyle {
     pub keyboard_padding: Option<f32>,
     pub keyboard_opacity: f32,
     pub key_opacity: f32,
+    pub key_lip_shadow: bool,
     pub enable_shadow: bool,
     pub shadow_opacity: f32,
 }
@@ -97,6 +100,8 @@ impl ThemeStyle {
             modifier_active_background: accent,
             modifier_active_text: accent_text,
             toolbar_pill_background: function_key_background,
+            preedit_background: function_key_background,
+            preedit_text: if is_dark { secondary_accent } else { accent },
             candidate_first_background: palette.primary.weak.color,
             candidate_first_text: if is_dark {
                 accent
@@ -111,6 +116,7 @@ impl ThemeStyle {
             keyboard_padding: None,
             keyboard_opacity: 0.94,
             key_opacity: 0.98,
+            key_lip_shadow: true,
             enable_shadow: false,
             shadow_opacity: 0.18,
         }
@@ -144,6 +150,8 @@ impl ThemeStyle {
         override_color!(modifier_active_background);
         override_color!(modifier_active_text);
         override_color!(toolbar_pill_background);
+        override_color!(preedit_background);
+        override_color!(preedit_text);
         override_color!(candidate_first_background);
         override_color!(candidate_first_text);
         override_color!(drag_handle_color);
@@ -166,6 +174,9 @@ impl ThemeStyle {
         }
         if let Some(a) = raw.key_opacity {
             self.key_opacity = a.clamp(0.1, 1.0);
+        }
+        if let Some(lip) = raw.key_lip_shadow {
+            self.key_lip_shadow = lip;
         }
         if let Some(enable) = raw.enable_shadow {
             self.enable_shadow = enable;
@@ -205,6 +216,8 @@ struct RawThemeStyle {
     modifier_active_background: Option<String>,
     modifier_active_text: Option<String>,
     toolbar_pill_background: Option<String>,
+    preedit_background: Option<String>,
+    preedit_text: Option<String>,
     candidate_first_background: Option<String>,
     candidate_first_text: Option<String>,
     drag_handle_color: Option<String>,
@@ -215,6 +228,7 @@ struct RawThemeStyle {
     keyboard_padding: Option<f32>,
     keyboard_opacity: Option<f32>,
     key_opacity: Option<f32>,
+    key_lip_shadow: Option<bool>,
     enable_shadow: Option<bool>,
     shadow_opacity: Option<f32>,
 }

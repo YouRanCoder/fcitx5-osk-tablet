@@ -703,7 +703,7 @@ pub fn candidate_item_button_style(
 ) -> impl Fn(&Theme, ButtonStatus) -> ButtonStyle {
     let radius = theme_style.key_radius.min(10.0);
     move |_theme, status| {
-        let (bg, fg) = match status {
+        let (bg, fg, border_color) = match status {
             ButtonStatus::Active => {
                 if is_primary {
                     (
@@ -711,26 +711,33 @@ pub fn candidate_item_button_style(
                             theme_style.candidate_first_background,
                         )),
                         theme_style.candidate_first_text,
+                        theme_style.accent.scale_alpha(0.38),
                     )
                 } else {
-                    (None, theme_style.text)
+                    (None, theme_style.text, Color::TRANSPARENT)
                 }
             }
             ButtonStatus::Hovered => (
                 Some(Background::Color(theme_style.key_hover)),
                 theme_style.text,
+                theme_style.border_color.scale_alpha(0.6),
             ),
             ButtonStatus::Pressed => (
                 Some(Background::Color(theme_style.key_pressed)),
                 theme_style.key_pressed_text,
+                theme_style.key_pressed,
             ),
-            ButtonStatus::Disabled => (None, theme_style.secondary_text.scale_alpha(0.4)),
+            ButtonStatus::Disabled => (
+                None,
+                theme_style.secondary_text.scale_alpha(0.4),
+                Color::TRANSPARENT,
+            ),
         };
 
         ButtonStyle {
             background: bg,
             text_color: fg,
-            border: border::rounded(radius),
+            border: border::rounded(radius).width(1.0).color(border_color),
             ..Default::default()
         }
     }

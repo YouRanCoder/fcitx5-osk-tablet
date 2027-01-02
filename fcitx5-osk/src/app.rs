@@ -397,10 +397,11 @@ where
             Message::Nothing => unreachable!("Nothing should be return before here"),
             Message::Notification(e) => self.handle_notification(e),
             Message::AfterError => {
-                // clear candidates
+                // clear candidates and preedit
                 self.state
                     .im_mut()
                     .update_candidate_area_state(Arc::new(CandidateAreaState::empty()));
+                self.state.im_mut().clear_preedit();
                 if let Some(KeyboardNotification::Fatal(_)) = self.notification.take() {
                     task = task.chain(self.state.window_manager_mut().shutdown());
                 }
@@ -461,6 +462,7 @@ where
                     Fcitx5VirtualkeyboardImPanelEvent::HideVirtualKeyboard => {
                         // Always set fcitx5 hidden, so we can make sure virtual keyboard mode of fcitx5 will be activated
                         self.state.keyboard_mut().set_fcitx5_hidden();
+                        self.state.im_mut().clear_preedit();
                         // Ignore hide signal from fcitx5 if the keyboard's manual mode is on or the
                         // keyboard is shown by a force show event
                         let manual_mode = self.state.active_manual_mode();
@@ -480,6 +482,12 @@ where
                             );
                         }
                     }
+                    Fcitx5VirtualkeyboardImPanelEvent::UpdatePreeditArea(text) => {
+                        self.state.im_mut().update_preedit_text(text);
+                    }
+                    Fcitx5VirtualkeyboardImPanelEvent::UpdatePreeditCaret(caret) => {
+                        self.state.im_mut().update_preedit_caret(caret);
+                    }
                     Fcitx5VirtualkeyboardImPanelEvent::UpdateCandidateArea(state) => {
                         let is_empty = state.candidate_text_list().is_empty();
                         self.state.im_mut().update_candidate_area_state(state);
@@ -490,7 +498,6 @@ where
                             self.state.window_manager_mut().close_sub_panel();
                         }
                     }
-                    _ => {}
                 }
             }
             Message::ImPanelEvent(event) => {

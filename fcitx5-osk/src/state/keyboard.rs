@@ -14,12 +14,12 @@ use std::{
 use anyhow::Result;
 use getset::Getters;
 use iced::{
-    Background, Element, Font, Length, Padding, Shadow, Task, Theme, Vector,
+    Background, Color, Element, Font, Length, Padding, Shadow, Task, Theme, Vector,
     alignment::{Horizontal, Vertical},
     border,
     futures::{channel::mpsc::UnboundedSender, lock::Mutex as IcedFuturesMutex},
     widget::{
-        Column, Container, Row, Text,
+        Column, Container, Row, Stack, Text,
         button::{Status as ButtonStatus, Style as ButtonStyle},
         container::Style as ContainerStyle,
         text::Shaping,
@@ -96,6 +96,25 @@ fn classify_key(key_value: &KeyValue) -> KeyVisualKind {
             KeyVisualKind::Function
         }
         _ => KeyVisualKind::Normal,
+    }
+}
+
+fn is_redundant_case_hint(primary: &KeyValue, secondaries: &[KeyValue]) -> bool {
+    if secondaries.len() != 1 {
+        return false;
+    }
+    let mut p_chars = primary.symbol().chars();
+    let mut s_chars = secondaries[0].symbol().chars();
+    match (
+        p_chars.next(),
+        p_chars.next(),
+        s_chars.next(),
+        s_chars.next(),
+    ) {
+        (Some(p), None, Some(s), None) => {
+            p.is_ascii_alphabetic() && s.is_ascii_alphabetic() && p.eq_ignore_ascii_case(&s)
+        }
+        _ => false,
     }
 }
 
@@ -533,11 +552,11 @@ impl KeyboardState {
                     .into()
             } else if visual_kind == KeyVisualKind::Space {
                 Container::new(
-                    Text::new(primary.symbol())
+                    Text::new(state.im().spacebar_label())
                         .shaping(Shaping::Advanced)
                         .font(primary.font().unwrap_or(self.font))
-                        .size((primary_text_size * 0.88).max(11.0))
-                        .color(theme_style.secondary_text.scale_alpha(0.75)),
+                        .size((primary_text_size * 0.84).max(11.0))
+                        .color(theme_style.secondary_text.scale_alpha(0.78)),
                 )
                 .width(inner_width)
                 .height(inner_height)
@@ -545,53 +564,81 @@ impl KeyboardState {
                 .center_y(Length::Fill)
                 .into()
             } else {
-                let mut column: Column<'a, Message> = Column::new();
+                let hide_case_hint = is_redundant_case_hint(primary_key_value, secondary_key_values);
                 let middle = Text::new(primary.symbol())
                     .shaping(Shaping::Advanced)
                     .font(primary.font().unwrap_or(self.font));
-                let mut top = Row::new().spacing(unit / 2.);
-                let mut has_secondary = false;
-                for secondary in secondary
-                    .into_iter()
-                    .chain(secondary_key_values.iter().skip(1))
-                {
-                    has_secondary = true;
-                    let text = Text::new(secondary.symbol())
-                        .font(secondary.font().unwrap_or(self.font))
-                        .shaping(Shaping::Advanced)
-                        .height(secondary_height)
-                        .size(secondary_text_size)
-                        .color(theme_style.secondary_text)
-                        .align_y(Vertical::Center);
-                    top = top.push(text);
-                }
-                if has_secondary {
-                    column = column
-                        .push(
-                            Container::new(top)
-                                .align_right(inner_width)
-                                .padding(Padding::default().right(2.0)),
-                        )
-                        .push(
+
+                if hide_case_hint || secondary_key_values.is_empty() {
+                    let clean_size = if visual_kind == KeyVisualKind::Normal
+                        && primary.symbol().chars().count() == 1
+                    {
+                        (primary_text_size * 1.08).min(inner_height.val() - 4.0)
+                    } else {
+                        primary_text_size
+                    };
+                    Container::new(
+                        middle
+                            .size(clean_size)
+                            .align_y(Vertical::Center)
+                            .align_x(Horizontal::Center),
+                    )
+                    .width(inner_width)
+                    .height(inner_height)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+                    .into()
+                } else {
+                    let mut top = Row::new().spacing(unit / 2.);
+                    let mut has_secondary = false;
+                    for secondary in secondary
+                        .into_iter()
+                        .chain(secondary_key_values.iter().skip(1))
+                    {
+                        has_secondary = true;
+                        let text = Text::new(secondary.symbol())
+                            .font(secondary.font().unwrap_or(self.font))
+                            .shaping(Shaping::Advanced)
+                            .height(secondary_height)
+                            .size(secondary_text_size)
+                            .color(theme_style.secondary_text.scale_alpha(0.82))
+                            .align_y(Vertical::Center);
+                        top = top.push(text);
+                    }
+                    if has_secondary {
+                        let primary_layer = Container::new(
                             middle
-                                .width(inner_width)
-                                .height(primary_height)
                                 .size(primary_text_size)
                                 .align_y(Vertical::Center)
                                 .align_x(Horizontal::Center),
-                        );
-                } else {
-                    // If there is no secondary, set it in the middle of the key
-                    column = column.push(
-                        middle
+                        )
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill)
+                        .padding(Padding::default().top(3.0));
+                        let secondary_layer = Container::new(top)
+                            .width(Length::Fill)
+                            .align_x(Horizontal::Right)
+                            .padding(Padding::default().top(1.0).right(3.0));
+                        Container::new(Stack::new().push(primary_layer).push(secondary_layer))
                             .width(inner_width)
                             .height(inner_height)
-                            .size(primary_text_size)
-                            .align_y(Vertical::Center)
-                            .align_x(Horizontal::Center),
-                    );
+                            .into()
+                    } else {
+                        Container::new(
+                            middle
+                                .size(primary_text_size)
+                                .align_y(Vertical::Center)
+                                .align_x(Horizontal::Center),
+                        )
+                        .width(inner_width)
+                        .height(inner_height)
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill)
+                        .into()
+                    }
                 }
-                column.into()
             };
 
             let key_value = key.key_value(is_shift_set, is_caps_lock_set);
@@ -674,6 +721,18 @@ impl KeyboardState {
                 let bg = state.adjust_secondary_background(
                     Background::Color(bg_color.scale_alpha(theme_style.key_opacity)),
                 );
+                let shadow = if theme_style.key_lip_shadow
+                    && status != ButtonStatus::Pressed
+                    && status != ButtonStatus::Disabled
+                {
+                    Shadow {
+                        color: Color::BLACK.scale_alpha(0.32),
+                        offset: Vector::new(0.0, 1.5),
+                        blur_radius: 0.0,
+                    }
+                } else {
+                    Shadow::default()
+                };
 
                 ButtonStyle {
                     background: Some(bg),
@@ -681,7 +740,7 @@ impl KeyboardState {
                     border: border::rounded(theme_style.key_radius)
                         .width(0.8)
                         .color(border_color),
-                    shadow: Shadow::default(),
+                    shadow,
                     ..Default::default()
                 }
             })

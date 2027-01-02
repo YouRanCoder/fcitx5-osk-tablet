@@ -27,8 +27,10 @@ _srcdir="${FCITX5_OSK_SRC:-${PWD}/../..}"
 
 pkgver() {
     cd "$_srcdir"
-    if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        printf "0.2.1.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+    if git -c safe.directory="$_srcdir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        printf "0.2.1.r%s.g%s" \
+            "$(git -c safe.directory="$_srcdir" rev-list --count HEAD)" \
+            "$(git -c safe.directory="$_srcdir" rev-parse --short=7 HEAD)"
     else
         printf "0.2.1.r0.glocal"
     fi

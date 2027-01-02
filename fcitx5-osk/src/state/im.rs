@@ -13,6 +13,8 @@ pub struct ImState {
     ims: HashMap<String, Rc<InputMethodInfo>>,
     im_order: Vec<String>,
     im_names: Vec<String>,
+    preedit_text: String,
+    preedit_caret: i32,
     candidate_area_state: CandidateAreaState,
     keyboard_backend: KeyboardBackend,
 }
@@ -24,9 +26,81 @@ impl ImState {
             ims: Default::default(),
             im_order: Default::default(),
             im_names: Default::default(),
+            preedit_text: String::new(),
+            preedit_caret: -1,
             candidate_area_state: Default::default(),
             keyboard_backend,
         }
+    }
+
+    pub fn update_preedit_text(&mut self, text: String) {
+        self.preedit_text = text;
+        if self.preedit_text.is_empty() {
+            self.preedit_caret = -1;
+        }
+    }
+
+    pub fn update_preedit_caret(&mut self, caret: i32) {
+        self.preedit_caret = caret;
+    }
+
+    pub fn clear_preedit(&mut self) {
+        self.preedit_text.clear();
+        self.preedit_caret = -1;
+    }
+
+    #[allow(dead_code)]
+    pub fn preedit_text(&self) -> &str {
+        &self.preedit_text
+    }
+
+    pub fn has_preedit(&self) -> bool {
+        !self.preedit_text.is_empty()
+    }
+
+    /// Splits `preedit_text` safely at a UTF-8 char boundary for `preedit_caret`.
+    /// Returns `(before_caret, after_caret, show_caret)`.
+    pub fn preedit_parts(&self) -> (&str, &str, bool) {
+        let s = self.preedit_text.as_str();
+        if self.preedit_caret < 0 {
+            return (s, "", false);
+        }
+        let mut idx = (self.preedit_caret as usize).min(s.len());
+        while idx > 0 && !s.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        (&s[..idx], &s[idx..], true)
+    }
+
+    pub fn spacebar_label(&self) -> String {
+        let Some(im) = self.cur_im_info() else {
+            return "Space".to_string();
+        };
+        let unique = im.unique_name().to_ascii_lowercase();
+        let lang = im.kanguage_code().to_ascii_lowercase();
+        if unique.contains("rime") {
+            return "Rime".to_string();
+        }
+        if lang.starts_with("zh")
+            || unique.contains("pinyin")
+            || unique.contains("shuangpin")
+            || unique.contains("wbx")
+            || unique.contains("wbpy")
+            || unique.contains("cangjie")
+            || unique.contains("chewing")
+            || unique.contains("zhuyin")
+            || unique.contains("chinese")
+        {
+            return "拼音".to_string();
+        }
+        if unique.starts_with("keyboard-us") || lang.starts_with("en") {
+            return "English".to_string();
+        }
+        let native = im.native_name().trim();
+        if !native.is_empty() && native.chars().count() <= 10 {
+            return native.to_string();
+        }
+        "Space".to_string()
     }
 
     fn reset_candidate_cursor(&mut self) {
@@ -138,6 +212,7 @@ impl ImState {
             tracing::warn!("unable to find im: {}", unique_name);
         }
         self.candidate_area_state.reset();
+        self.clear_preedit();
     }
 
     pub fn candidate_area_state(&self) -> &CandidateAreaState {
@@ -147,6 +222,7 @@ impl ImState {
     fn deactivate(&mut self, im: &str) {
         if self.cur_im.take_if(|i| i.unique_name() == im).is_some() {
             self.candidate_area_state.reset();
+            self.clear_preedit();
         }
     }
 
@@ -200,7 +276,7 @@ impl ImState {
 
     fn select_im(&self, im: String) -> Task<Message> {
         self.keyboard_backend.set_current_im(im).map(|r| match r {
-            Ok(_) => Message::Nothing,
+            Ok(_) => ImEvent::SyncCurrentIm.into(),
             Err(e) => app::error_with_context(e, "select im failed"),
         })
     }

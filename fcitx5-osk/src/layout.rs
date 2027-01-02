@@ -667,15 +667,32 @@ impl ToolbarLayout {
         font_size_u: u32,
     ) -> Element<'b, Message> {
         let state = params.state;
+        let theme_style = *state.theme_style();
         let height = self.height_u * unit;
+        let inner_height = (height.val() - 1.0).max(1.0);
         let font_size = font_size_u * unit;
         let mut column = Column::new().spacing(unit.val() * 0.5);
-        let base = if params.state.im().candidate_area_state().has_candidate() {
+        let base = if params.state.im().has_preedit()
+            || params.state.im().candidate_area_state().has_candidate()
+        {
             self.candidate_element(params, unit, candidate_font, font_size)
         } else {
             self.toolbar_element(params, unit, font_size)
         };
-        column = column.push(Container::new(base).height(height).width(Length::Fill));
+        let divider_color = theme_style.border_color.scale_alpha(0.32);
+        let divider = Container::new(Space::new().width(Length::Fill).height(1.0)).style(
+            move |_theme| ContainerStyle {
+                background: Some(divider_color.into()),
+                ..Default::default()
+            },
+        );
+        column = column.push(
+            Column::new()
+                .height(height)
+                .width(Length::Fill)
+                .push(Container::new(base).height(inner_height).width(Length::Fill))
+                .push(divider),
+        );
         if self.quick_action_bar_shown {
             column = column.push(
                 Container::new(self.quick_action_bar_element(params, unit, font_size))
@@ -694,16 +711,77 @@ impl ToolbarLayout {
         font_size: KLength,
     ) -> Element<'b, Message> {
         let theme_style = *params.state.theme_style();
-        let state = params.state.im().candidate_area_state();
+        let im = params.state.im();
+        let state = im.candidate_area_state();
         let active_panel = params.state.active_panel();
         let spacing = 8.0_f32;
         let icon_size = (font_size.val() * 0.92).clamp(15.0, 22.0);
         let nav_btn_w = (self.height_u as f32 * unit.val() * 0.85).clamp(36.0, 48.0);
-
-        // Reserve space for < (left), > and Expand/Collapse (right) + gaps
-        let reserved = nav_btn_w * 3.0 + spacing * 4.0;
-        let available_candidate_width = (params.state.available_candidate_width().val() - reserved).max(60.0);
+        let btn_h = (self.height_u as f32 * unit.val() - 5.0).max(28.0);
+        let total_w = params.state.available_candidate_width().val();
         let candidate_list = state.candidate_list();
+
+        let preedit_info = if im.has_preedit() {
+            let (before, after, show_caret) = im.preedit_parts();
+            let raw_w = estimate_text_width(before, font_size.val() * 0.9)
+                + estimate_text_width(after, font_size.val() * 0.9)
+                + if show_caret { 4.0 } else { 0.0 }
+                + 20.0;
+            let pill_w = raw_w.min((total_w * 0.34).max(72.0)).max(36.0);
+            let pill = build_preedit_pill(
+                before,
+                after,
+                show_caret,
+                font,
+                (font_size.val() * 0.88).clamp(12.0, 18.0),
+                btn_h,
+                theme_style,
+            );
+            Some((pill, pill_w))
+        } else {
+            None
+        };
+
+        // Preedit-only state (before candidates arrive)
+        if candidate_list.is_empty() {
+            let indicator_message: Option<Message> = match params.state.indicator_display() {
+                IndicatorDisplay::Auto => Some(WindowManagerEvent::OpenIndicator.into()),
+                IndicatorDisplay::AlwaysOn => {
+                    Some(WindowManagerEvent::CloseKeyboard(CloseOpSource::UserAction).into())
+                }
+                IndicatorDisplay::AlwaysOff => {
+                    if params.state.window_manager_mode() == WindowManagerMode::KwinLockScreen {
+                        Some(ImPanelEvent::NewVisibleRequest(false).into())
+                    } else {
+                        Some(WindowManagerEvent::CloseKeyboard(CloseOpSource::UserAction).into())
+                    }
+                }
+            };
+            let mut row = Row::new()
+                .height(Length::Fill)
+                .width(Length::Fill)
+                .spacing(spacing)
+                .align_y(Vertical::Center);
+            if let Some((pill, _)) = preedit_info {
+                row = row.push(pill);
+            }
+            row = row.push(Space::new().width(Length::Fill));
+            if let Some(message) = indicator_message {
+                row = row.push(
+                    svg_toolbar_btn(IconKind::HideKeyboard, icon_size, nav_btn_w, theme_style, false)
+                        .on_release_with(Some(move || message.clone())),
+                );
+            }
+            return row.into();
+        }
+
+        // Reserve space for preedit (if any) + < (left), > and Expand/Collapse (right) + gaps
+        let preedit_reserve = preedit_info
+            .as_ref()
+            .map(|(_, w)| *w + spacing)
+            .unwrap_or(0.0);
+        let reserved = preedit_reserve + nav_btn_w * 3.0 + spacing * 4.0;
+        let available_candidate_width = (total_w - reserved).max(60.0);
 
         let (consumed, use_scroll) = if state.is_paged() {
             (candidate_list.len().max(1), true)
@@ -728,25 +806,23 @@ impl ToolbarLayout {
         };
 
         let global_cursor = state.global_cursor_index().max(0) as usize;
-        let cursor_in_slice = global_cursor >= state.cursor()
-            && global_cursor < state.cursor() + consumed;
+        let cursor_in_slice =
+            global_cursor >= state.cursor() && global_cursor < state.cursor() + consumed;
         let highlight_idx = if cursor_in_slice {
             global_cursor
         } else {
             state.cursor()
         };
 
-        let mut candidate_row = Row::new()
-            .spacing(spacing)
-            .align_y(Vertical::Center)
-            .height(Length::Fill);
+        // Do NOT set height(Length::Fill) on candidate_row when inside a horizontal Scrollable
+        let mut candidate_row = Row::new().spacing(spacing).align_y(Vertical::Center);
 
         let mut index = state.cursor();
         #[allow(clippy::explicit_counter_loop)]
         for candidate in &candidate_list[..consumed.min(candidate_list.len())] {
             let is_primary = index == highlight_idx;
             candidate_row = candidate_row.push(
-                candidate_pill_btn(candidate, font, font_size, is_primary, theme_style)
+                candidate_pill_btn(candidate, font, font_size, btn_h, is_primary, theme_style)
                     .on_release_with(Some(move || ImEvent::SelectCandidate(index).into())),
             );
             index += 1;
@@ -767,10 +843,11 @@ impl ToolbarLayout {
 
         let candidate_element: Element<_> = if use_scroll {
             Scrollable::with_direction(
-                candidate_row,
-                Direction::Horizontal(Scrollbar::new().width(3).scroller_width(3).spacing(1)),
+                Container::new(candidate_row).align_y(Vertical::Center),
+                Direction::Horizontal(Scrollbar::new().width(2).scroller_width(2).spacing(1)),
             )
             .style(widget::scrollable_style)
+            .width(Length::Fill)
             .into()
         } else {
             candidate_row.into()
@@ -785,12 +862,21 @@ impl ToolbarLayout {
         let mut row = Row::new()
             .height(Length::Fill)
             .width(Length::Fill)
-            .spacing(spacing * 0.6)
+            .spacing(spacing * 0.65)
             .align_y(Vertical::Center);
 
+        if let Some((pill, _)) = preedit_info {
+            row = row.push(pill);
+        }
         row = row.push(
-            svg_toolbar_btn(IconKind::ChevronLeft, icon_size, nav_btn_w, theme_style, false)
-                .on_release_with(prev_message.map(|message| move || message.clone())),
+            svg_toolbar_btn(
+                IconKind::ChevronLeft,
+                icon_size,
+                nav_btn_w,
+                theme_style,
+                false,
+            )
+            .on_release_with(prev_message.map(|message| move || message.clone())),
         );
         row = row.push(
             Container::new(candidate_element)
@@ -800,8 +886,14 @@ impl ToolbarLayout {
                 .align_y(Vertical::Center),
         );
         row = row.push(
-            svg_toolbar_btn(IconKind::ChevronRight, icon_size, nav_btn_w, theme_style, false)
-                .on_release_with(next_message.map(|message| move || message.clone())),
+            svg_toolbar_btn(
+                IconKind::ChevronRight,
+                icon_size,
+                nav_btn_w,
+                theme_style,
+                false,
+            )
+            .on_release_with(next_message.map(|message| move || message.clone())),
         );
         row = row.push(
             svg_toolbar_btn(
@@ -834,9 +926,9 @@ impl ToolbarLayout {
         let btn_w = (self.height_u as f32 * unit.val() * 0.92).clamp(38.0, 50.0);
         let gap = (unit.val() * 0.8).clamp(5.0, 10.0);
 
-        // Left zone: Globe (quick cycle IM) + CN/EN badge pill (open IM picker)
+        // Left zone: unified capsule housing Globe (quick cycle IM) + CN/EN badge (IM picker)
         let next_im = state.im().next_im_name();
-        let globe_btn = svg_toolbar_btn(IconKind::Globe, icon_size, btn_w, theme_style, false)
+        let globe_btn = svg_toolbar_btn(IconKind::Globe, icon_size, btn_w - 4.0, theme_style, false)
             .on_release_with(Some(move || match next_im.clone() {
                 Some(im) => ImEvent::SelectIm(im).into(),
                 None => LayoutEvent::ToggleImPicker.into(),
@@ -854,19 +946,31 @@ impl ToolbarLayout {
             .center_x(Length::Shrink),
         )
         .height(Length::Fill)
-        .padding(padding::horizontal(12.0))
+        .padding(padding::horizontal(11.0))
         .style(toolbar_pill_button_style(
             theme_style,
             im_menu_open || is_accent_im,
         ))
         .on_release_with(Some(|| LayoutEvent::ToggleImPicker.into()));
 
-        let left_zone = Row::new()
-            .spacing(gap)
-            .height(Length::Fill)
-            .align_y(Vertical::Center)
-            .push(globe_btn)
-            .push(im_badge_btn);
+        let capsule_radius = theme_style.key_radius.min(10.0);
+        let left_zone = Container::new(
+            Row::new()
+                .spacing(3.0)
+                .height(Length::Fill)
+                .align_y(Vertical::Center)
+                .push(globe_btn)
+                .push(im_badge_btn),
+        )
+        .padding(padding::horizontal(3.0).vertical(2.0))
+        .height(Length::Fill)
+        .style(move |_theme| ContainerStyle {
+            background: Some(theme_style.toolbar_pill_background.scale_alpha(0.95).into()),
+            border: border::rounded(capsule_radius)
+                .width(1.0)
+                .color(theme_style.border_color.scale_alpha(0.55)),
+            ..Default::default()
+        });
 
         // Center zone: minimalist drag handle pill (long-press to unlock & drag float keyboard)
         let window_id = params.window_id;
@@ -876,10 +980,10 @@ impl ToolbarLayout {
         } else {
             theme_style.drag_handle_color
         };
-        let drag_pill = Container::new(Space::new().width(52.0).height(4.5)).style(move |_theme| {
+        let drag_pill = Container::new(Space::new().width(44.0).height(4.0)).style(move |_theme| {
             ContainerStyle {
                 background: Some(handle_color.into()),
-                border: border::rounded(3.0),
+                border: border::rounded(2.0),
                 ..Default::default()
             }
         });
@@ -1326,17 +1430,51 @@ impl ExpandedCandidateLayout {
         let mut root = Column::new()
             .width(Length::Fill)
             .height(Length::Fill)
-            .spacing(8.0)
-            .push(
-                Scrollable::with_direction(
-                    Container::new(grid)
-                        .width(Length::Fill)
-                        .padding(padding::right(6.0)),
-                    Direction::Vertical(Scrollbar::new().width(4).scroller_width(4).spacing(2)),
-                )
-                .style(widget::scrollable_style)
-                .height(Length::Fill),
-            );
+            .spacing(8.0);
+
+        if state.im().has_preedit() {
+            let (before, after, show_caret) = state.im().preedit_parts();
+            let header = Row::new()
+                .width(Length::Fill)
+                .align_y(Vertical::Center)
+                .spacing(8.0)
+                .push(build_preedit_pill(
+                    before,
+                    after,
+                    show_caret,
+                    font,
+                    (text_size * 0.92).clamp(13.0, 18.0),
+                    34.0,
+                    theme_style,
+                ))
+                .push(Space::new().width(Length::Fill))
+                .push(
+                    ExtButton::new(
+                        Container::new(
+                            Text::new("收起")
+                                .size(text_size * 0.85)
+                                .shaping(Shaping::Advanced),
+                        )
+                        .padding(padding::horizontal(12.0))
+                        .center_y(Length::Fill),
+                    )
+                    .height(34.0)
+                    .style(toolbar_pill_button_style(theme_style, true))
+                    .on_release_with(Some(|| LayoutEvent::CloseSubPanel.into())),
+                );
+            root = root.push(header);
+        }
+
+        root = root.push(
+            Scrollable::with_direction(
+                Container::new(grid)
+                    .width(Length::Fill)
+                    .padding(padding::right(6.0)),
+                Direction::Vertical(Scrollbar::new().width(4).scroller_width(4).spacing(2)),
+            )
+            .style(widget::scrollable_style)
+            .height(Length::Fill),
+        );
 
         if cand_state.has_prev_in_fcitx5() || cand_state.has_next_in_fcitx5() {
             let prev_msg = cand_state
@@ -1408,43 +1546,101 @@ impl SettingLayout {
         font_size_u: u32,
     ) -> Element<'b, Message> {
         let state = params.state;
+        let theme_style = *state.theme_style();
         let text_size = font_size_u * unit;
-        let mut name_column = Column::new().spacing(2 * unit);
-        let mut value_column = Column::new().spacing(2 * unit).width(Length::Fill);
+        let label_size = text_size.val().clamp(13.0, 18.0);
+
+        let header = Row::new()
+            .width(Length::Fill)
+            .align_y(Vertical::Center)
+            .spacing(8.0)
+            .push(icon_colored(
+                IconKind::Settings,
+                label_size,
+                theme_style.accent,
+            ))
+            .push(
+                Text::new("设置 / Settings")
+                    .size(label_size)
+                    .color(theme_style.text)
+                    .shaping(Shaping::Advanced),
+            )
+            .push(Space::new().width(Length::Fill))
+            .push(
+                ExtButton::new(
+                    Container::new(
+                        Text::new("返回")
+                            .size(label_size * 0.85)
+                            .shaping(Shaping::Advanced),
+                    )
+                    .padding(padding::horizontal(12.0))
+                    .center_y(Length::Fill),
+                )
+                .height(34.0)
+                .style(toolbar_pill_button_style(theme_style, false))
+                .on_release_with(Some(|| LayoutEvent::CloseSubPanel.into())),
+            );
+
+        let mut list = Column::new().spacing(7.0).width(Length::Fill);
+        let card_radius = theme_style.key_radius.min(10.0);
         for field in state.updatable_fields() {
             if !field.should_display(state) {
                 continue;
             }
             let row_num = field_row_num(state, field);
             let height = (text_size + 5 * unit) * row_num;
-            name_column = name_column.push(
-                Container::new(
-                    Text::new(field.name())
-                        .size(text_size)
-                        .shaping(Shaping::Advanced)
-                        .align_x(Horizontal::Left),
+            let row = Row::new()
+                .width(Length::Fill)
+                .align_y(Vertical::Center)
+                .spacing(12.0)
+                .push(
+                    Container::new(
+                        Text::new(field.name())
+                            .size(text_size)
+                            .color(theme_style.text)
+                            .shaping(Shaping::Advanced)
+                            .align_x(Horizontal::Left),
+                    )
+                    .width(Length::FillPortion(2))
+                    .center_y(Length::Shrink),
                 )
-                .center_y(height),
-            );
-            value_column = value_column.push(
-                Container::new(field_value_element(state, field, unit, text_size, height))
-                    .center_y(height),
-            );
+                .push(
+                    Container::new(field_value_element(state, field, unit, text_size, height))
+                        .width(Length::FillPortion(3))
+                        .align_x(Horizontal::Right)
+                        .center_y(Length::Shrink),
+                );
+            let card = Container::new(row)
+                .width(Length::Fill)
+                .padding(Padding::from([8.0, 12.0]))
+                .style(move |_theme| ContainerStyle {
+                    background: Some(
+                        theme_style.function_key_background.scale_alpha(0.88).into(),
+                    ),
+                    border: border::rounded(card_radius)
+                        .width(1.0)
+                        .color(theme_style.border_color.scale_alpha(0.45)),
+                    ..Default::default()
+                });
+            list = list.push(card);
         }
-        Container::new(
-            Scrollable::with_direction(
-                Row::new()
-                    .push(name_column)
-                    .push(Column::new().width(2 * unit))
-                    .push(value_column)
-                    // don't overlap with the scrollbar
-                    .push(Column::new().width(2 * unit)),
-                Direction::Vertical(Scrollbar::new().width(unit).scroller_width(unit).spacing(2)),
+
+        Column::new()
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .spacing(8.0)
+            .push(header)
+            .push(
+                Scrollable::with_direction(
+                    Container::new(list)
+                        .width(Length::Fill)
+                        .padding(padding::right(6.0)),
+                    Direction::Vertical(Scrollbar::new().width(4).scroller_width(4).spacing(2)),
+                )
+                .style(widget::scrollable_style)
+                .height(Length::Fill),
             )
-            .style(widget::scrollable_style),
-        )
-        .height(Length::Fill)
-        .into()
+            .into()
     }
 }
 
@@ -1853,24 +2049,87 @@ fn svg_toolbar_btn<'a, Message: 'a>(
     .padding(0)
 }
 
+fn estimate_text_width(text: &str, font_size: f32) -> f32 {
+    let mut text_width = 0.0_f32;
+    for ch in text.chars() {
+        if ch.is_ascii() {
+            text_width += font_size * 0.65;
+        } else {
+            text_width += font_size * 1.1;
+        }
+    }
+    text_width
+}
+
 fn estimate_candidate_width(candidate: &[(String, Option<Font>)], font_size: f32) -> f32 {
     let mut text_width = 0.0_f32;
     for (part, _) in candidate {
-        for ch in part.chars() {
-            if ch.is_ascii() {
-                text_width += font_size * 0.65;
-            } else {
-                text_width += font_size * 1.1;
-            }
-        }
+        text_width += estimate_text_width(part, font_size);
     }
     (text_width + 28.0).max(44.0)
+}
+
+fn build_preedit_pill<'b>(
+    before: &'b str,
+    after: &'b str,
+    show_caret: bool,
+    font: Font,
+    font_size: f32,
+    height: f32,
+    theme_style: ThemeStyle,
+) -> Element<'b, Message> {
+    let mut content = Row::new().align_y(Vertical::Center).spacing(1.0);
+    if !before.is_empty() {
+        content = content.push(
+            Text::new(before)
+                .font(font)
+                .shaping(Shaping::Advanced)
+                .size(font_size)
+                .color(theme_style.preedit_text),
+        );
+    }
+    if show_caret {
+        let accent = theme_style.accent;
+        content = content.push(
+            Container::new(Space::new().width(1.6).height(font_size * 0.92)).style(move |_theme| {
+                ContainerStyle {
+                    background: Some(accent.into()),
+                    border: border::rounded(1.0),
+                    ..Default::default()
+                }
+            }),
+        );
+    }
+    if !after.is_empty() {
+        content = content.push(
+            Text::new(after)
+                .font(font)
+                .shaping(Shaping::Advanced)
+                .size(font_size)
+                .color(theme_style.preedit_text.scale_alpha(0.85)),
+        );
+    }
+
+    let radius = theme_style.key_radius.min(10.0);
+    Container::new(content)
+        .height(height)
+        .padding(padding::horizontal(10.0))
+        .center_y(height)
+        .style(move |_theme| ContainerStyle {
+            background: Some(theme_style.preedit_background.into()),
+            border: border::rounded(radius)
+                .width(1.0)
+                .color(theme_style.accent.scale_alpha(0.42)),
+            ..Default::default()
+        })
+        .into()
 }
 
 fn candidate_pill_btn<'a>(
     candidate: &'a Vec<(String, Option<Font>)>,
     font: Font,
     font_size: KLength,
+    height: f32,
     is_primary: bool,
     theme_style: ThemeStyle,
 ) -> ExtButton<'a, Message, ButtonDummyCb<Message>, ButtonDummyCb<Message>> {
@@ -1887,11 +2146,11 @@ fn candidate_pill_btn<'a>(
     }
     ExtButton::new(
         Container::new(texts)
-            .center_y(Length::Fill)
+            .center_y(height)
             .padding(padding::horizontal(14.0)),
     )
     .width(Length::Shrink)
-    .height(Length::Fill)
+    .height(height)
     .style(candidate_item_button_style(theme_style, is_primary))
     .padding(0)
 }
@@ -1975,10 +2234,20 @@ fn custom_action_button<'a, Message: 'a>(
 fn pick_list_transparent_style<'a>(
     state: &'a dyn StateExtractor,
 ) -> impl Fn(&Theme, PickListStatus) -> PickListStyle + 'a {
-    |theme, status| {
+    let theme_style = *state.theme_style();
+    move |theme, status| {
         let mut style =
             PickListCatalog::style(theme, &<Theme as PickListCatalog>::default(), status);
-        style.background = state.adjust_secondary_background(style.background);
+        style.background = state.adjust_secondary_background(theme_style.key_background.into());
+        style.text_color = theme_style.text;
+        style.placeholder_color = theme_style.secondary_text;
+        style.handle_color = theme_style.secondary_text;
+        style.border = border::rounded(8.0).width(1.0).color(match status {
+            PickListStatus::Hovered | PickListStatus::Opened { .. } => {
+                theme_style.accent.scale_alpha(0.6)
+            }
+            _ => theme_style.border_color.scale_alpha(0.7),
+        });
         style
     }
 }
